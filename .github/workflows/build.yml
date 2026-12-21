@@ -85,8 +85,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 12
-                  versionName "6.0"
+                  versionCode 14
+                  versionName "7.1"
               }
               buildTypes {
                   release {
@@ -175,6 +175,8 @@ jobs:
                       android:name=".WakeUpActivity"
                       android:exported="false"
                       android:excludeFromRecents="true"
+                      android:showWhenLocked="true"
+                      android:turnScreenOn="true"
                       android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
                   <service
@@ -235,7 +237,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MyVoice</string>
-              <string name="accessibility_desc">সেরু অ্যাসিস্ট্যান্টের স্ক্রিনশট, স্ক্রল, টাইপ, স্মার্ট ক্লিক ও নেভিগেশনের জন্য চালু করুন</string>
+              <string name="accessibility_desc">সেরু অ্যাসিস্ট্যান্টের স্ক্রিনশট, স্ক্রিন পড়া, স্ক্রল, টাইপ, নাম্বার ক্লিক, স্মার্ট ট্যাপ ও নেভিগেশনের জন্য চালু করুন</string>
           </resources>
           EOF
 
@@ -286,7 +288,7 @@ jobs:
                       android:id="@+id/tvStatus"
                       android:layout_width="wrap_content"
                       android:layout_height="wrap_content"
-                      android:text="PIN যাচাই হয়েছে"
+                      android:text="নিরাপদ লগইন"
                       android:textSize="14sp"
                       android:layout_marginTop="6dp"
                       android:layout_marginBottom="6dp" />
@@ -296,7 +298,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু ৬.০ প্রস্তুত"
+                      android:text="🎤 সেরু ৭.১ প্রস্তুত"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -305,6 +307,13 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:text="🚀 ব্যাকগ্রাউন্ডে একটানা শুনুন: বন্ধ" />
+
+                  <Button
+                      android:id="@+id/btnChangePin"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="6dp"
+                      android:text="🔑 PIN পরিবর্তন করুন" />
 
                   <Button
                       android:id="@+id/btnOverlay"
@@ -318,7 +327,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:layout_marginTop="6dp"
-                      android:text="♿ Accessibility সেটিংস (স্মার্ট ক্লিক/স্ক্রল)" />
+                      android:text="♿ Accessibility সেটিংস (নাম্বার/পড়া/ক্লিক)" />
 
                   <Button
                       android:id="@+id/btnUsageAccess"
@@ -366,12 +375,45 @@ jobs:
           </ScrollView>
           EOF
 
+          cat << 'EOF' > app/src/main/java/com/myvoice/assistant/PinManager.kt
+          package com.myvoice.assistant
+
+          import android.content.Context
+          import java.security.MessageDigest
+
+          object PinManager {
+              private const val PREFS = "myvoice_secure_prefs"
+              private const val KEY_HASH = "pin_hash"
+              private const val DEFAULT_PIN = "1234"
+
+              private fun sha256(input: String): String {
+                  val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
+                  return bytes.joinToString("") { "%02x".format(it) }
+              }
+
+              private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+              fun verify(context: Context, pin: String): Boolean {
+                  val clean = pin.trim()
+                  if (clean.isEmpty()) return false
+                  val stored = prefs(context).getString(KEY_HASH, null)
+                  if (stored == null) return clean == DEFAULT_PIN
+                  return stored == sha256(clean)
+              }
+
+              fun setPin(context: Context, newPin: String) {
+                  prefs(context).edit().putString(KEY_HASH, sha256(newPin.trim())).apply()
+              }
+          }
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/myvoice/assistant/OverlayHelper.kt
           package com.myvoice.assistant
 
           import android.content.Context
           import android.graphics.Color
           import android.graphics.PixelFormat
+          import android.graphics.Rect
           import android.graphics.drawable.GradientDrawable
           import android.os.Build
           import android.os.Handler
@@ -379,35 +421,47 @@ jobs:
           import android.provider.Settings
           import android.view.Gravity
           import android.view.WindowManager
+          import android.widget.FrameLayout
           import android.widget.LinearLayout
           import android.widget.TextView
 
           object OverlayHelper {
               private val mainHandler = Handler(Looper.getMainLooper())
-              private var currentView: LinearLayout? = null
+              private var answerView: LinearLayout? = null
+              private var numbersView: FrameLayout? = null
+
+              private fun canOverlay(context: Context): Boolean {
+                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(context) else true
+              }
+
+              private fun overlayType(): Int {
+                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                  else
+                      WindowManager.LayoutParams.TYPE_PHONE
+              }
 
               fun showAnswer(context: Context, text: String) {
                   mainHandler.post(Runnable {
-                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                          !Settings.canDrawOverlays(context)) return@Runnable
+                      if (!canOverlay(context)) return@Runnable
                       try {
                           val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-                          currentView?.let {
-                              try { wm.removeView(it) } catch (_: Exception) {}
-                          }
+                          answerView?.let { try { wm.removeView(it) } catch (_: Exception) {} }
                           val container = LinearLayout(context).apply {
                               orientation = LinearLayout.HORIZONTAL
-                              setPadding(28, 20, 28, 20)
+                              gravity = Gravity.CENTER_VERTICAL
+                              setPadding(30, 22, 30, 22)
                               val bg = GradientDrawable().apply {
                                   setColor(Color.parseColor("#EE0F172A"))
-                                  cornerRadius = 32f
+                                  cornerRadius = 34f
                               }
                               background = bg
                           }
                           val icon = TextView(context).apply {
-                              this.text = "🤖 "
+                              this.text = "🤖"
                               setTextColor(Color.WHITE)
-                              textSize = 18f
+                              textSize = 20f
+                              setPadding(0, 0, 16, 0)
                           }
                           val tv = TextView(context).apply {
                               this.text = text
@@ -417,15 +471,10 @@ jobs:
                           }
                           container.addView(icon)
                           container.addView(tv)
-
-                          val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                              WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                          else
-                              WindowManager.LayoutParams.TYPE_PHONE
                           val params = WindowManager.LayoutParams(
                               WindowManager.LayoutParams.WRAP_CONTENT,
                               WindowManager.LayoutParams.WRAP_CONTENT,
-                              type,
+                              overlayType(),
                               WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                                   WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                               PixelFormat.TRANSLUCENT
@@ -434,15 +483,78 @@ jobs:
                               y = 120
                           }
                           wm.addView(container, params)
-                          currentView = container
+                          answerView = container
                           mainHandler.postDelayed(Runnable {
                               try {
                                   wm.removeView(container)
-                                  if (currentView === container) currentView = null
+                                  if (answerView === container) answerView = null
                               } catch (_: Exception) {}
-                          }, 7000)
+                          }, 7500)
                       } catch (_: Exception) {}
                   })
+              }
+
+              fun showNumberBadges(context: Context, items: List<Pair<Int, Rect>>) {
+                  mainHandler.post(Runnable {
+                      if (!canOverlay(context)) return@Runnable
+                      try {
+                          val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                          clearNumberBadgesInternal(wm)
+                          if (items.isEmpty()) return@Runnable
+                          val root = FrameLayout(context)
+                          val density = context.resources.displayMetrics.density
+                          val badgeSize = (32 * density).toInt()
+                          for ((num, rect) in items) {
+                              val badge = TextView(context).apply {
+                                  text = num.toString()
+                                  setTextColor(Color.WHITE)
+                                  textSize = 15f
+                                  gravity = Gravity.CENTER
+                                  val bg = GradientDrawable().apply {
+                                      shape = GradientDrawable.OVAL
+                                      setColor(Color.parseColor("#E61D4ED8"))
+                                      setStroke((2 * density).toInt(), Color.WHITE)
+                                  }
+                                  background = bg
+                              }
+                              val lp = FrameLayout.LayoutParams(badgeSize, badgeSize)
+                              lp.leftMargin = rect.centerX() - badgeSize / 2
+                              lp.topMargin = rect.centerY() - badgeSize / 2
+                              root.addView(badge, lp)
+                          }
+                          val params = WindowManager.LayoutParams(
+                              WindowManager.LayoutParams.MATCH_PARENT,
+                              WindowManager.LayoutParams.MATCH_PARENT,
+                              overlayType(),
+                              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                  WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                                  WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                                  WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                              PixelFormat.TRANSLUCENT
+                          )
+                          wm.addView(root, params)
+                          numbersView = root
+                          mainHandler.postDelayed(Runnable {
+                              try { clearNumberBadgesInternal(wm) } catch (_: Exception) {}
+                          }, 15000)
+                      } catch (_: Exception) {}
+                  })
+              }
+
+              fun clearNumberBadges(context: Context) {
+                  mainHandler.post(Runnable {
+                      try {
+                          val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                          clearNumberBadgesInternal(wm)
+                      } catch (_: Exception) {}
+                  })
+              }
+
+              private fun clearNumberBadgesInternal(wm: WindowManager) {
+                  numbersView?.let {
+                      try { wm.removeView(it) } catch (_: Exception) {}
+                  }
+                  numbersView = null
               }
           }
           EOF
@@ -491,6 +603,7 @@ jobs:
               private val mainHandler = Handler(Looper.getMainLooper())
               private val recentPackages = ArrayList<String>()
               private val recentLock = Any()
+              private val numberedNodes = LinkedHashMap<Int, Rect>()
 
               override fun onServiceConnected() {
                   instance = this
@@ -503,25 +616,19 @@ jobs:
                       synchronized(recentLock) {
                           recentPackages.remove(pkg)
                           recentPackages.add(pkg)
-                          if (recentPackages.size > 12) {
-                              recentPackages.removeAt(0)
-                          }
+                          if (recentPackages.size > 12) recentPackages.removeAt(0)
                       }
                   }
               }
 
               fun getRecentPackages(): List<String> {
-                  synchronized(recentLock) {
-                      return recentPackages.toList().reversed()
-                  }
+                  synchronized(recentLock) { return recentPackages.toList().reversed() }
               }
 
               override fun onInterrupt() {}
 
               fun performGlobal(action: Int) {
-                  mainHandler.post(Runnable {
-                      performGlobalAction(action)
-                  })
+                  mainHandler.post(Runnable { performGlobalAction(action) })
               }
 
               fun tapAt(x: Float, y: Float) {
@@ -540,7 +647,6 @@ jobs:
                       val metrics = resources.displayMetrics
                       val w = metrics.widthPixels.toFloat()
                       val h = metrics.heightPixels.toFloat()
-
                       val startY: Float
                       val endY: Float
                       if (direction == "down") {
@@ -550,18 +656,99 @@ jobs:
                           startY = h * 0.22f
                           endY = h * 0.78f
                       }
-
                       val path = Path()
                       path.moveTo(w / 2f, startY)
                       path.lineTo(w / 2f, endY)
-
                       val gesture = GestureDescription.Builder()
                           .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
                           .build()
-
                       dispatchGesture(gesture, null, null)
                   })
               }
+
+              fun readScreenText(): String {
+                  val root = rootInActiveWindow ?: return ""
+                  val sb = StringBuilder()
+                  collectText(root, sb)
+                  return sb.toString().trim()
+              }
+
+              private fun collectText(node: AccessibilityNodeInfo, sb: StringBuilder) {
+                  val t = node.text?.toString()?.trim()
+                  val d = node.contentDescription?.toString()?.trim()
+                  if (!t.isNullOrEmpty() && !sb.contains(t)) {
+                      sb.append(t).append(". ")
+                  } else if (!d.isNullOrEmpty() && !sb.contains(d)) {
+                      sb.append(d).append(". ")
+                  }
+                  for (i in 0 until node.childCount) {
+                      val c = node.getChild(i)
+                      if (c != null) collectText(c, sb)
+                  }
+              }
+
+              fun showNumbersOnScreen() {
+                  mainHandler.post(Runnable {
+                      numberedNodes.clear()
+                      val root = rootInActiveWindow ?: return@Runnable
+                      val metrics = resources.displayMetrics
+                      val screenW = metrics.widthPixels
+                      val screenH = metrics.heightPixels
+                      val candidates = ArrayList<Pair<Rect, String>>()
+                      collectClickableNodes(root, candidates, screenW, screenH)
+                      val sorted = candidates.sortedWith(compareBy({ it.first.top }, { it.first.left }))
+                      val chosen = ArrayList<Pair<Int, Rect>>()
+                      var idx = 1
+                      for ((rect, _) in sorted) {
+                          if (idx > 15) break
+                          var tooClose = false
+                          for ((_, old) in chosen) {
+                              val dx = old.centerX() - rect.centerX()
+                              val dy = old.centerY() - rect.centerY()
+                              if (dx * dx + dy * dy < 90 * 90) {
+                                  tooClose = true
+                                  break
+                              }
+                          }
+                          if (tooClose) continue
+                          numberedNodes[idx] = Rect(rect)
+                          chosen.add(Pair(idx, rect))
+                          idx++
+                      }
+                      OverlayHelper.showNumberBadges(this, chosen)
+                  })
+              }
+
+              private fun collectClickableNodes(
+                  node: AccessibilityNodeInfo,
+                  out: ArrayList<Pair<Rect, String>>,
+                  screenW: Int,
+                  screenH: Int
+              ) {
+                  val rect = Rect()
+                  node.getBoundsInScreen(rect)
+                  val label = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
+                  val visible = node.isVisibleToUser && rect.width() >= 60 && rect.height() >= 40 &&
+                      rect.top >= 80 && rect.bottom <= screenH && rect.right <= screenW && rect.left >= 0
+                  val notFullScreen = !(rect.width() > screenW * 0.96 && rect.height() > screenH * 0.5)
+                  if (visible && notFullScreen && (node.isClickable || label.isNotBlank())) {
+                      out.add(Pair(Rect(rect), label.trim()))
+                  }
+                  for (i in 0 until node.childCount) {
+                      val child = node.getChild(i)
+                      if (child != null) collectClickableNodes(child, out, screenW, screenH)
+                  }
+              }
+
+              fun clickNumber(num: Int): Boolean {
+                  val rect = numberedNodes[num] ?: return false
+                  tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
+                  numberedNodes.clear()
+                  OverlayHelper.clearNumberBadges(this)
+                  return true
+              }
+
+              fun hasNumbers(): Boolean = numberedNodes.isNotEmpty()
 
               fun clickByTextOrPlay() {
                   clickSmart("play", "play")
@@ -579,7 +766,6 @@ jobs:
                       val w = metrics.widthPixels.toFloat()
                       val h = metrics.heightPixels.toFloat()
 
-                      // ১. বিশেষ দিক ও অবস্থানভিত্তিক ট্যাপ
                       if (cmd.contains("ডান দিকে") || cmd.contains("ডানে") || cmd.contains("right side") || cmd.contains("right")) {
                           tapAt(w * 0.82f, h * 0.50f)
                           return@Runnable
@@ -596,18 +782,18 @@ jobs:
                           tapAt(w * 0.15f, h * 0.18f)
                           return@Runnable
                       }
-                      if (cmd.contains("মাঝখানে") || cmd.contains("center") || cmd.contains("centre")) {
+                      if (cmd.contains("মাঝখানে") || cmd.contains("center") || cmd.contains("centre") ||
+                          cmd.contains("এখানে") || cmd.contains("এইখানে")) {
                           tapAt(w * 0.5f, h * 0.5f)
                           return@Runnable
                       }
 
                       val root = rootInActiveWindow
                       if (root != null) {
-                          // ২. সমার্থক শব্দের গ্রুপ তৈরি
                           val groups = listOf(
                               listOf("ক্রস", "cross", "এক্স", " x ", "x", "✕", "✖", "close", "ক্লোজ", "বন্ধ", "cancel", "বাতিল", "কাটা"),
-                              listOf("টিক", "tick", "check", "✔", "✓", "ok", "ওকে", "ঠিক", "হ্যাঁ", "done"),
-                              listOf("ব্যাক", "back", "পেছনে", "ফিরে", "তীর", "arrow", "back button"),
+                              listOf("টিক", "ঠিক", "tick", "check", "✔", "✓", "ok", "ওকে", "done", "হ্যাঁ", "enter", "এন্টার"),
+                              listOf("ব্যাক", "back", "পেছনে", "ফিরে", "arrow", "back button"),
                               listOf("মেনু", "menu", "তিন ডট", "থ্রি ডট", "more", "⋮", "...", "আরও"),
                               listOf("সার্চ", "search", "খুঁজ", "ম্যাগনিফাই", "🔍"),
                               listOf("সেটিংস", "settings", "গিয়ার", "⚙"),
@@ -618,7 +804,8 @@ jobs:
                               listOf("লাইক", "like", "heart", "হার্ট", "ভালোবাসা", "❤", "♡"),
                               listOf("সাবস্ক্রাইব", "subscribe"),
                               listOf("নোটিফিকেশন", "notification", "বেল", "🔔"),
-                              listOf("সেন্ড", "send", "পাঠাও", "পাঠান")
+                              listOf("সেন্ড", "send", "পাঠাও", "পাঠান"),
+                              listOf("আনলক", "unlock", "খোলো")
                           )
 
                           val searchTerms = ArrayList<String>()
@@ -629,7 +816,6 @@ jobs:
                               }
                           }
 
-                          // ব্যাক কমান্ডের জন্য সরাসরি গ্লোবাল অ্যাকশন
                           if (cmd.contains("ব্যাক") || cmd.contains("back") || cmd.contains("পেছনে")) {
                               if (findNodeInList(root, searchTerms) == null) {
                                   performGlobalAction(GLOBAL_ACTION_BACK)
@@ -639,12 +825,10 @@ jobs:
 
                           val node = findNodeInList(root, searchTerms)
                           if (node != null) {
-                              // প্রথমে নোডের বাউন্ডসে সরাসরি ট্যাপ (সবচেয়ে নির্ভরযোগ্য)
                               val rect = Rect()
                               node.getBoundsInScreen(rect)
                               if (rect.width() > 0 && rect.height() > 0) {
                                   tapAt(rect.centerX().toFloat(), rect.centerY().toFloat())
-                                  // সাথে ACTION_CLICK ও চেষ্টা
                                   var curr: AccessibilityNodeInfo? = node
                                   while (curr != null) {
                                       if (curr.isClickable) {
@@ -655,7 +839,6 @@ jobs:
                                   }
                                   return@Runnable
                               }
-                              // বাউন্ডস না থাকলে প্যারেন্ট ক্লিক
                               var curr: AccessibilityNodeInfo? = node
                               while (curr != null) {
                                   if (curr.isClickable) {
@@ -666,7 +849,6 @@ jobs:
                               }
                           }
 
-                          // প্লে/ভিডিও হলে ইউটিউবের মাঝামাঝি নিচে ট্যাপ
                           if (cmd.contains("প্লে") || cmd.contains("play") || cmd.contains("ভিডিও")) {
                               tapAt(w * 0.5f, h * 0.42f)
                               return@Runnable
@@ -674,6 +856,10 @@ jobs:
                       }
                   })
                   return true
+              }
+
+              fun pressTickOrUnlock() {
+                  clickSmart("tick", "টিক চিহ্নে চাপ দাও unlock")
               }
 
               private fun findNodeInList(root: AccessibilityNodeInfo, terms: List<String>): AccessibilityNodeInfo? {
@@ -732,6 +918,29 @@ jobs:
                   return null
               }
 
+              fun toggleQuickSetting(tileNames: List<String>) {
+                  mainHandler.post(Runnable {
+                      performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+                      mainHandler.postDelayed(Runnable {
+                          val root = rootInActiveWindow
+                          if (root != null) {
+                              val node = findNodeInList(root, tileNames)
+                              if (node != null) {
+                                  var curr: AccessibilityNodeInfo? = node
+                                  while (curr != null) {
+                                      if (curr.isClickable) {
+                                          curr.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                          return@Runnable
+                                      }
+                                      curr = curr.parent
+                                  }
+                                  node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                              }
+                          }
+                      }, 750)
+                  })
+              }
+
               @RequiresApi(Build.VERSION_CODES.R)
               fun capture() {
                   takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor,
@@ -783,21 +992,46 @@ jobs:
               private val offlineFacts = mapOf(
                   "বাংলাদেশের রাজধানী" to "বাংলাদেশের রাজধানী ঢাকা।",
                   "capital of bangladesh" to "The capital of Bangladesh is Dhaka.",
+                  "ভারতের রাজধানী" to "ভারতের রাজধানী নতুন দিল্লি।",
+                  "capital of india" to "The capital of India is New Delhi.",
                   "বাংলাদেশের জাতীয় ফুল" to "বাংলাদেশের জাতীয় ফুল শাপলা।",
                   "বাংলাদেশের জাতীয় পশু" to "বাংলাদেশের জাতীয় পশু রয়েল বেঙ্গল টাইগার।",
                   "বাংলাদেশের জাতীয় পাখি" to "বাংলাদেশের জাতীয় পাখি দোয়েল।",
+                  "বাংলাদেশের জাতীয় মাছ" to "বাংলাদেশের জাতীয় মাছ ইলিশ।",
                   "আইসিটি" to "তথ্য ও যোগাযোগ প্রযুক্তি (ICT) বলতে কম্পিউটার, ইন্টারনেট ও যোগাযোগ ব্যবস্থার সমন্বয়কে বোঝায়।",
                   "পদার্থবিজ্ঞান" to "পদার্থবিজ্ঞান হলো পদার্থ, শক্তি, গতি ও মহাবিশ্বের মৌলিক নিয়ম সম্পর্কিত বিজ্ঞান।",
                   "রসায়ন" to "রসায়ন হলো পদার্থের গঠন, ধর্ম, পরিবর্তন ও বিক্রিয়া সম্পর্কিত বিজ্ঞান।",
+                  "জীববিজ্ঞান" to "জীববিজ্ঞান হলো জীব ও প্রাণের বিভিন্নতা, গঠন ও কার্যাবলী সম্পর্কিত বিজ্ঞান।",
                   "আইসিটির পূর্ণরূপ" to "ICT এর পূর্ণরূপ হলো Information and Communication Technology।",
                   "cpu" to "CPU এর পূর্ণরূপ Central Processing Unit, যা কম্পিউটারের মস্তিষ্ক হিসেবে কাজ করে।",
                   "ram" to "RAM এর পূর্ণরূপ Random Access Memory, এটি অস্থায়ী মেমোরি।",
-                  "www" to "WWW এর পূর্ণরূপ World Wide Web।"
+                  "rom" to "ROM এর পূর্ণরূপ Read Only Memory, এটি স্থায়ী মেমোরি।",
+                  "www" to "WWW এর পূর্ণরূপ World Wide Web।",
+                  "http" to "HTTP এর পূর্ণরূপ HyperText Transfer Protocol।",
+                  "url" to "URL এর পূর্ণরূপ Uniform Resource Locator।",
+                  "gpu" to "GPU এর পূর্ণরূপ Graphics Processing Unit।",
+                  "iot" to "IoT এর পূর্ণরূপ Internet of Things।",
+                  "ai" to "AI এর পূর্ণরূপ Artificial Intelligence।",
+                  "নিউটনের প্রথম সূত্র" to "নিউটনের প্রথম সূত্র: বাহ্যিক বল প্রয়োগ না করলে স্থির বস্তু স্থির থাকে এবং চলমান বস্তু সমবেগে সরলরেখায় চলে।",
+                  "নিউটনের দ্বিতীয় সূত্র" to "নিউটনের দ্বিতীয় সূত্র: বস্তুর ভরবেগের পরিবর্তনের হার প্রযুক্ত বলের সমানুপাতিক।",
+                  "নিউটনের তৃতীয় সূত্র" to "নিউটনের তৃতীয় সূত্র: প্রতিটি ক্রিয়ার সমান ও বিপরীত প্রতিক্রিয়া আছে।",
+                  "পানির রাসায়নিক সংকেত" to "পানির রাসায়নিক সংকেত H2O।",
+                  "কার্বন ডাই অক্সাইডের সংকেত" to "কার্বন ডাই অক্সাইডের রাসায়নিক সংকেত CO2।",
+                  "অক্সিজেনের প্রতীক" to "অক্সিজেনের প্রতীক O।",
+                  "সোনার প্রতীক" to "সোনার প্রতীক Au।",
+                  "লোহার প্রতীক" to "লোহার প্রতীক Fe।"
               )
+
+              private fun normalizeDigits(input: String): String {
+                  var out = input
+                  val bn = charArrayOf('০','১','২','৩','৪','৫','৬','৭','৮','৯')
+                  for (i in bn.indices) out = out.replace(bn[i], ('0' + i))
+                  return out
+              }
 
               fun answer(rawQuestion: String): String {
                   val q = rawQuestion.trim()
-                  val lower = q.lowercase()
+                  val lower = normalizeDigits(q.lowercase())
 
                   for ((k, v) in offlineFacts) {
                       if (lower.contains(k)) return v
@@ -819,7 +1053,7 @@ jobs:
               }
 
               private fun solveMath(input: String): String? {
-                  val cleaned = input
+                  val cleaned = normalizeDigits(input)
                       .replace("যোগ", "+")
                       .replace("plus", "+")
                       .replace("বিয়োগ", "-")
@@ -867,7 +1101,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/6.0")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/7.1")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -880,7 +1114,7 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/6.0")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/7.1")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
@@ -937,6 +1171,7 @@ jobs:
           import android.hardware.camera2.CameraManager
           import android.media.AudioManager
           import android.net.Uri
+          import android.net.wifi.WifiManager
           import android.os.BatteryManager
           import android.os.Build
           import android.os.Handler
@@ -995,13 +1230,14 @@ jobs:
 
               private fun launch(intent: Intent) {
                   intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  try {
-                      context.startActivity(intent)
-                  } catch (_: Exception) {}
+                  try { context.startActivity(intent) } catch (_: Exception) {}
               }
 
               private fun normalize(cmd: String): String {
-                  return cmd.lowercase(Locale.getDefault()).trim()
+                  var s = cmd.lowercase(Locale.getDefault()).trim()
+                  val bn = charArrayOf('০','১','২','৩','৪','৫','৬','৭','৮','৯')
+                  for (i in bn.indices) s = s.replace(bn[i], ('0' + i))
+                  s = s
                       .replace("বাড়ছে", "বাজছে")
                       .replace("বলিউম", "ভলিউম")
                       .replace("হোম স্কিন", "হোম স্ক্রিন")
@@ -1010,8 +1246,40 @@ jobs:
                       .replace("লক স্কিন", "লক স্ক্রিন")
                       .replace("স্কিন", "স্ক্রিন")
                       .replace("ইউটিউপ", "ইউটিউব")
+                      .replace("ইউটুপ", "ইউটিউব")
                       .replace("ওপেন কর", "ওপেন করো")
                       .replace("খোল কর", "খোলো")
+                      .replace("লক দা ফোন", "lock the phone")
+                      .replace("লক দ্য ফোন", "lock the phone")
+                      .replace("লক ফোন", "lock phone")
+                      .replace("নাম্বার", "নম্বর")
+                      .replace("নামবার", "নম্বর")
+                      .replace("সেল", "সেরু")
+                      .replace("স্যাল", "সেরু")
+                  return s
+              }
+
+              private fun parseNumberWord(text: String): Int? {
+                  val t = text.trim()
+                  val map = mapOf(
+                      "এক" to 1, "দুই" to 2, "তিন" to 3, "চার" to 4, "পাঁচ" to 5,
+                      "ছয়" to 6, "সাত" to 7, "আট" to 8, "নয়" to 9, "দশ" to 10,
+                      "এগারো" to 11, "বারো" to 12, "তেরো" to 13, "চৌদ্দ" to 14, "পনেরো" to 15,
+                      "ষোল" to 16, "সতেরো" to 17, "আঠারো" to 18, "উনিশ" to 19, "বিশ" to 20,
+                      "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+                      "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
+                      "eleven" to 11, "twelve" to 12, "thirteen" to 13, "fourteen" to 14, "fifteen" to 15,
+                      "sixteen" to 16, "seventeen" to 17, "eighteen" to 18, "nineteen" to 19, "twenty" to 20
+                  )
+                  val digitMatch = Regex("(?:number|নম্বর|no\\.?|#)?\\s*([0-9]{1,2})").find(t)
+                  if (digitMatch != null) {
+                      val n = digitMatch.groupValues[1].toIntOrNull()
+                      if (n != null) return n
+                  }
+                  for ((k, v) in map) {
+                      if (t.contains(k)) return v
+                  }
+                  return null
               }
 
               private fun appLabel(pkg: String): String? {
@@ -1019,21 +1287,17 @@ jobs:
                       val pm = context.packageManager
                       val ai = pm.getApplicationInfo(pkg, 0)
                       pm.getApplicationLabel(ai).toString()
-                  } catch (e: Exception) {
-                      null
-                  }
+                  } catch (e: Exception) { null }
               }
 
               private fun runningAndRecentApps(): String {
                   val pkgs = LinkedHashSet<String>()
-
                   val svc = ScreenCaptureService.instance
                   if (svc != null) {
                       for (p in svc.getRecentPackages()) {
                           if (p != context.packageName) pkgs.add(p)
                       }
                   }
-
                   try {
                       val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
                       val end = System.currentTimeMillis()
@@ -1047,7 +1311,6 @@ jobs:
                           }
                       }
                   } catch (_: Exception) {}
-
                   try {
                       val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
                       val procs = am.runningAppProcesses
@@ -1059,7 +1322,6 @@ jobs:
                           }
                       }
                   } catch (_: Exception) {}
-
                   val labels = ArrayList<String>()
                   for (pkg in pkgs) {
                       val label = appLabel(pkg)
@@ -1068,7 +1330,6 @@ jobs:
                           if (labels.size >= 6) break
                       }
                   }
-
                   return if (labels.isEmpty()) {
                       "মালিক, চলমান ও সাম্প্রতিক অ্যাপের নাম পেতে Usage Access অনুমতি দিন"
                   } else {
@@ -1079,25 +1340,79 @@ jobs:
               fun execute(rawCommand: String): CommandResult {
                   val cmd = normalize(rawCommand)
 
+                  // স্ক্রিন পড়ে শোনাও (নতুন ফিচার)
+                  if (cmd.contains("পড়ে শোনাও") || cmd.contains("পড়ে শুনাও") ||
+                      cmd.contains("কি লেখা আছে") || cmd.contains("কী লেখা আছে") ||
+                      cmd.contains("স্ক্রিন পড়ো") || cmd.contains("স্ক্রিন পড়") ||
+                      cmd.contains("পড়ে দাও") || cmd.contains("read screen") ||
+                      cmd.contains("read aloud") || cmd.contains("what is written")) {
+                      val svc = ScreenCaptureService.instance
+                          ?: return CommandResult("আগে Accessibility চালু করুন", speak = true, showOverlay = true)
+                      val txt = svc.readScreenText()
+                      if (txt.isEmpty()) {
+                          return CommandResult("স্ক্রিনে কোনো লেখা পাওয়া যায়নি", speak = true, showOverlay = true)
+                      }
+                      return CommandResult(txt.take(600), speak = true, showOverlay = true)
+                  }
+
+                  // PIN পরিবর্তন
+                  if (cmd.contains("পিন পরিবর্তন") || cmd.contains("পাসওয়ার্ড পরিবর্তন") ||
+                      cmd.contains("পাসওয়ার্ড চেঞ্জ") || cmd.contains("change pin") ||
+                      cmd.contains("change password") || cmd.contains("পিন চেঞ্জ")) {
+                      val intent = Intent(context, MainActivity::class.java)
+                      intent.putExtra("open_change_pin", true)
+                      launch(intent)
+                      return CommandResult("পাসওয়ার্ড পরিবর্তনের স্ক্রিন খোলা হলো", speak = true, showOverlay = true)
+                  }
+
+                  // টাইপিং
                   if (cmd.startsWith("টাইপ") || cmd.startsWith("type ") ||
                       cmd.contains("লিখে দাও") || cmd.contains("টাইপ করো") || cmd.contains("লিখো")) {
                       return typeCmd(cmd)
                   }
 
-                  if (cmd.contains("lock screen") || cmd.contains("lock the screen") ||
-                      cmd.contains("লক কর") || cmd.contains("স্ক্রিন লক")) {
+                  // লক স্ক্রিন
+                  if (cmd.contains("lock screen") || cmd.contains("lock the phone") ||
+                      cmd.contains("lock phone") || (cmd.contains("লক") && (cmd.contains("ফোন") || cmd.contains("স্ক্রিন"))) ||
+                      cmd.contains("স্ক্রিন লক")) {
                       return lockScreen()
                   }
 
+                  // নাম্বার দেখাও / নাম্বার বক্স
+                  if (cmd.contains("নম্বর দেখাও") || cmd.contains("নম্বরস") ||
+                      cmd.contains("নম্বর দাও") || cmd.contains("show numbers") ||
+                      cmd.contains("number the screen") || cmd.contains("নম্বর বসাও") ||
+                      cmd.contains("নম্বর গুলো দেখাও")) {
+                      ScreenCaptureService.instance?.showNumbersOnScreen()
+                      return CommandResult("", speak = false, showOverlay = false)
+                  }
+
+                  // নাম্বার ধরে ক্লিক
+                  val wantsNumberClick = cmd.contains("ক্লিক") || cmd.contains("চাপ") ||
+                      cmd.contains("টিপ") || cmd.contains("tap") || cmd.contains("click") ||
+                      cmd.contains("press") || Regex("^[0-9]{1,2}$").matches(cmd) ||
+                      (cmd.contains("নম্বর") && (cmd.contains("যাও") || cmd.contains("করো") || cmd.contains("কর") || cmd.contains("ওপেন")))
+                  if (wantsNumberClick) {
+                      val n = parseNumberWord(cmd)
+                      if (n != null) {
+                          val svc = ScreenCaptureService.instance
+                          if (svc != null && svc.hasNumbers()) {
+                              svc.clickNumber(n)
+                              return CommandResult("", speak = false, showOverlay = false)
+                          }
+                      }
+                  }
+
+                  // চলমান/সাম্প্রতিক অ্যাপ
                   val asksRunningApps = cmd.contains("কি কি অ্যাপ") || cmd.contains("কোন অ্যাপ") ||
                       cmd.contains("রানিং অ্যাপ") || cmd.contains("running app") ||
                       cmd.contains("which app") || cmd.contains("what app") ||
                       cmd.contains("কি অ্যাপ চলছে") || cmd.contains("অ্যাপ চলছে") ||
                       cmd.contains("ব্যাকগ্রাউন্ডে") || cmd.contains("background") ||
                       (cmd.contains("রিসেন্ট") && (cmd.contains("কি") || cmd.contains("কোন") ||
-                          cmd.contains("বলো") || cmd.contains("দেখাও") || cmd.contains("list") || cmd.contains("নাম"))) ||
+                          cmd.contains("বলো") || cmd.contains("দেখাও") || cmd.contains("list") || cmd.contains("নম্বর"))) ||
                       (cmd.contains("সাম্প্রতিক") && (cmd.contains("কি") || cmd.contains("কোন") ||
-                          cmd.contains("বলো") || cmd.contains("দেখাও") || cmd.contains("list") || cmd.contains("নাম")))
+                          cmd.contains("বলো") || cmd.contains("দেখাও") || cmd.contains("list") || cmd.contains("নম্বর")))
                   if (asksRunningApps) {
                       return CommandResult(runningAndRecentApps(), speak = true, showOverlay = true)
                   }
@@ -1123,6 +1438,15 @@ jobs:
                       return CommandResult(batteryStatus(), speak = true, showOverlay = true)
                   }
 
+                  // দিকভিত্তিক ও স্ক্রল
+                  if (cmd.contains("স্ক্রল") || cmd.contains("scroll") ||
+                      cmd.contains("টানো") || cmd.contains("swipe") ||
+                      cmd.contains("উপরের দিকে") || cmd.contains("নিচের দিকে") ||
+                      cmd.contains("উপরে ") || cmd.contains("নিচে ")) {
+                      return scrollCmd(cmd)
+                  }
+
+                  // নেভিগেশন গ্লোবাল
                   if (cmd.contains("হোম স্ক্রিন") || cmd.contains("হোমে যাও") ||
                       cmd.contains("home screen") || cmd == "home" || cmd == "হোম") {
                       return globalSilent(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -1142,28 +1466,27 @@ jobs:
                       cmd.contains("quick settings")) {
                       return globalSilent(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
                   }
-                  if (cmd.contains("স্ক্রল") || cmd.contains("scroll") ||
-                      cmd.contains("টানো") || cmd.contains("swipe") ||
-                      cmd.contains("উপরের দিকে") || cmd.contains("নিচের দিকে") ||
-                      cmd.contains("উপরে ") || cmd.contains("নিচে ")) {
-                      return scrollCmd(cmd)
-                  }
 
+                  // স্মার্ট ট্যাপ / ক্লিক
                   if (cmd.contains("টিপ") || cmd.contains("চাপ") || cmd.contains("ক্লিক") ||
-                      cmd.contains("tap") || cmd.contains("click") || cmd.contains("press")) {
+                      cmd.contains("tap") || cmd.contains("click") || cmd.contains("press") ||
+                      cmd.contains("ক্রস") || cmd.contains("টিক") || cmd.contains("ঠিক চিহ্ন") ||
+                      cmd.contains("এক্স ") || cmd.contains("ডানে যাও") || cmd.contains("বামে যাও") ||
+                      cmd.contains("এখানে")) {
                       return tapCmd(cmd)
                   }
 
+                  // টর্চ ও স্ক্রিনশট
                   if (cmd.contains("টর্চ") || cmd.contains("torch") ||
                       cmd.contains("ফ্ল্যাশ") || cmd.contains("flash") ||
                       cmd.contains("লাইট") || cmd.contains("light")) {
                       return CommandResult(torch(cmd), speak = false)
                   }
-
                   if (cmd.contains("স্ক্রিনশট") || cmd.contains("screenshot")) {
                       return CommandResult(screenshot(), speak = false)
                   }
 
+                  // ভলিউম
                   if (cmd.contains("ভলিউম") || cmd.contains("volume") ||
                       cmd.contains("মিউট") || cmd.contains("mute") ||
                       cmd.contains("সাইলেন্ট") || cmd.contains("silent") ||
@@ -1172,13 +1495,14 @@ jobs:
                       return volumeAndRinger(cmd)
                   }
 
+                  // সিস্টেম সেটিংস ও ওয়াইফাই/ব্লুটুথ অন-অফ
                   if (cmd.contains("ব্রাইটনেস") || cmd.contains("brightness") ||
                       cmd.contains("রোটেশন") || cmd.contains("rotation") ||
                       cmd.contains("dnd") || cmd.contains("disturb") ||
                       cmd.contains("টাইমআউট") || cmd.contains("timeout") ||
                       cmd.contains("ডার্ক") || cmd.contains("dark") ||
                       cmd.contains("ব্লুটুথ") || cmd.contains("bluetooth") ||
-                      cmd.contains("ওয়াইফাই") || cmd.contains("wifi") ||
+                      cmd.contains("ওয়াইফাই") || cmd.contains("wifi") || cmd.contains("ওয়াই-ফাই") ||
                       cmd.contains("ডেটা") || cmd.contains("data") ||
                       cmd.contains("এয়ারপ্লেন") || cmd.contains("airplane") ||
                       cmd.contains("হটস্পট") || cmd.contains("hotspot") ||
@@ -1188,12 +1512,13 @@ jobs:
                       return controlSettings(cmd)
                   }
 
-                  // অ্যাপ ওপেনকে ভিডিও/গানের আগে চেক করা হলো যাতে "ইউটিউব ওপেন করো" সরাসরি অ্যাপ খোলে
+                  // অ্যাপ ওপেন (ইউটিউব ওপেন করো সহ)
                   val isOpenAppCmd = cmd.contains("ওপেন") || cmd.contains("open") ||
-                      cmd.contains("খোলো") || cmd.contains("খুল") || cmd.contains("যাও")
+                      cmd.contains("খোলো") || cmd.contains("খুল") || cmd.contains("চালু") ||
+                      cmd.contains("যাও") || cmd == "ইউটিউব" || cmd == "youtube"
                   val isMediaCmd = cmd.contains("ভিডিও") || cmd.contains("video") ||
                       cmd.contains("গান") || cmd.contains("song") || cmd.contains("play") ||
-                      cmd.contains("চালাও")
+                      cmd.contains("চালাও") || cmd.contains("শোনাও")
                   if (isOpenAppCmd && !isMediaCmd) {
                       val opened = openApp(cmd)
                       if (opened.isNotEmpty()) return CommandResult(opened, speak = false)
@@ -1280,8 +1605,7 @@ jobs:
               }
 
               private fun tapCmd(cmd: String): CommandResult {
-                  val svc = ScreenCaptureService.instance
-                  if (svc == null) return CommandResult("", speak = false)
+                  val svc = ScreenCaptureService.instance ?: return CommandResult("", speak = false)
                   val target = cmd
                       .replace("টিপো", "").replace("টিপতে", "").replace("টিপ", "")
                       .replace("tap", "").replace("click", "").replace("press", "")
@@ -1302,12 +1626,12 @@ jobs:
 
               private fun scrollCmd(cmd: String): CommandResult {
                   val svc = ScreenCaptureService.instance ?: return CommandResult("", speak = false)
-                  val isSwipe = cmd.contains("টানো") || cmd.contains("swipe")
-                  val isUpWord = cmd.contains("উপরে") || cmd.contains("up") || cmd.contains("উপরের")
-                  val dir = if (isSwipe) {
-                      if (isUpWord) "down" else "up"
+                  val swipeWord = cmd.contains("টানো") || cmd.contains("swipe") || cmd.contains("উপরের দিকে") || cmd.contains("নিচের দিকে")
+                  val upWord = cmd.contains("উপরে") || cmd.contains("up") || cmd.contains("উপরের")
+                  val dir = if (swipeWord) {
+                      if (upWord) "down" else "up"
                   } else {
-                      if (isUpWord) "up" else "down"
+                      if (upWord) "up" else "down"
                   }
                   svc.scroll(dir)
                   return CommandResult("", speak = false, showOverlay = false)
@@ -1315,47 +1639,82 @@ jobs:
 
               private fun volumeAndRinger(cmd: String): CommandResult {
                   val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-
                   if (cmd.contains("সাইলেন্ট") || cmd.contains("silent")) {
                       am.ringerMode = AudioManager.RINGER_MODE_SILENT
-                      return CommandResult("সাইলেন্ট মোড চালু করা হলো", speak = true, showOverlay = true)
+                      return CommandResult("", speak = false)
                   }
                   if (cmd.contains("ভাইব্রেট") || cmd.contains("vibrate")) {
                       am.ringerMode = AudioManager.RINGER_MODE_VIBRATE
-                      return CommandResult("ভাইব্রেট মোড চালু করা হলো", speak = true, showOverlay = true)
+                      return CommandResult("", speak = false)
                   }
                   if (cmd.contains("রিং") || cmd.contains("ringer")) {
                       am.ringerMode = AudioManager.RINGER_MODE_NORMAL
-                      return CommandResult("রিং মোড চালু করা হলো", speak = true, showOverlay = true)
+                      return CommandResult("", speak = false)
                   }
                   if (cmd.contains("মিউট") || cmd.contains("mute")) {
                       am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-                      return CommandResult("মিউট করা হলো", speak = true, showOverlay = true)
+                      return CommandResult("", speak = false)
                   }
                   val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                   val curr = am.getStreamVolume(AudioManager.STREAM_MUSIC)
                   if (cmd.contains("বাড়") || cmd.contains("up") || cmd.contains("বেশি") || cmd.contains("increase")) {
                       val target = (curr + 3).coerceAtMost(max)
                       am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                      return CommandResult("ভলিউম বাড়ানো হলো", speak = true, showOverlay = true)
+                      return CommandResult("", speak = false)
                   }
                   val target = (curr - 3).coerceAtLeast(0)
                   am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                  return CommandResult("ভলিউম কমানো হলো", speak = true, showOverlay = true)
+                  return CommandResult("", speak = false)
               }
 
+              @Suppress("DEPRECATION")
               private fun controlSettings(cmd: String): CommandResult {
                   try {
+                      if (cmd.contains("ওয়াইফাই") || cmd.contains("wifi") || cmd.contains("ওয়াই-ফাই")) {
+                          val wantOff = cmd.contains("বন্ধ") || cmd.contains("অফ") || cmd.contains("off") || cmd.contains("বন্ধ কর")
+                          val wantOn = cmd.contains("চালু") || cmd.contains("অন") || cmd.contains("on")
+                          if (wantOff || wantOn) {
+                              var done = false
+                              try {
+                                  val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                                  done = wm.setWifiEnabled(wantOn)
+                              } catch (_: Exception) {}
+                              if (done) {
+                                  return CommandResult("", speak = false)
+                              } else {
+                                  val svc = ScreenCaptureService.instance
+                                  svc?.toggleQuickSetting(listOf("wifi", "wi-fi", "ওয়াইফাই", "wlan", "internet"))
+                                  return CommandResult("", speak = false)
+                              }
+                          }
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                              launch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                          } else {
+                              launch(Intent(Settings.ACTION_WIFI_SETTINGS))
+                          }
+                          return CommandResult("", speak = false)
+                      }
+                      if (cmd.contains("ব্লুটুথ") || cmd.contains("bluetooth")) {
+                          val wantOff = cmd.contains("বন্ধ") || cmd.contains("অফ") || cmd.contains("off")
+                          val wantOn = cmd.contains("চালু") || cmd.contains("অন") || cmd.contains("on")
+                          if (wantOff || wantOn) {
+                              val svc = ScreenCaptureService.instance
+                              svc?.toggleQuickSetting(listOf("bluetooth", "ব্লুটুথ", "ব্লুটুথ অন/অফ"))
+                              return CommandResult("", speak = false)
+                          }
+                          launch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                          return CommandResult("", speak = false)
+                      }
                       if (cmd.contains("ব্রাইটনেস") || cmd.contains("brightness")) {
                           if (Settings.System.canWrite(context)) {
                               val increase = cmd.contains("বাড়") || cmd.contains("up") || cmd.contains("increase")
                               val curr = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
                               val next = if (increase) (curr + 50).coerceAtMost(255) else (curr - 50).coerceAtLeast(10)
                               Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, next)
-                              return CommandResult("ব্রাইটনেস পরিবর্তন করা হলো", speak = true, showOverlay = true)
+                              return CommandResult("", speak = false)
                           } else {
                               launch(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")))
-                              return CommandResult("ব্রাইটনেস কন্ট্রোলের জন্য Modify System Settings অনুমতি দিন", speak = true, showOverlay = true)
+                              return CommandResult("ব্রাইটনেসের জন্য Modify System Settings অনুমতি দিন", speak = true, showOverlay = true)
                           }
                       }
                       if (cmd.contains("রোটেশন") || cmd.contains("rotation")) {
@@ -1363,54 +1722,42 @@ jobs:
                               val curr = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0)
                               val next = if (curr == 1) 0 else 1
                               Settings.System.putInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, next)
-                              return CommandResult(if (next == 1) "অটো রোটেশন চালু হলো" else "রোটেশন লক হলো", speak = true, showOverlay = true)
+                              return CommandResult("", speak = false)
                           }
                       }
                       if (cmd.contains("dnd") || cmd.contains("disturb")) {
                           val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                           nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-                          return CommandResult("ডু নট ডিস্টার্ব চালু হলো", speak = true, showOverlay = true)
-                      }
-                      if (cmd.contains("ওয়াইফাই") || cmd.contains("wifi")) {
-                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                              launch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
-                          } else {
-                              launch(Intent(Settings.ACTION_WIFI_SETTINGS))
-                          }
-                          return CommandResult("", speak = false, showOverlay = false)
-                      }
-                      if (cmd.contains("ব্লুটুথ") || cmd.contains("bluetooth")) {
-                          launch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       if (cmd.contains("ডেটা") || cmd.contains("data")) {
                           launch(Intent(Settings.ACTION_DATA_ROAMING_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       if (cmd.contains("এয়ারপ্লেন") || cmd.contains("airplane")) {
                           launch(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       if (cmd.contains("হটস্পট") || cmd.contains("hotspot")) {
                           launch(Intent(Settings.ACTION_WIRELESS_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       if (cmd.contains("লোকেশন") || cmd.contains("location")) {
                           launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       if (cmd.contains("ব্যাটারি সেভার") || cmd.contains("battery saver")) {
                           launch(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       if (cmd.contains("ডার্ক") || cmd.contains("dark")) {
                           launch(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-                          return CommandResult("", speak = false, showOverlay = false)
+                          return CommandResult("", speak = false)
                       }
                       launch(Intent(Settings.ACTION_SETTINGS))
-                      return CommandResult("", speak = false, showOverlay = false)
+                      return CommandResult("", speak = false)
                   } catch (e: Exception) {
-                      return CommandResult("", speak = false, showOverlay = false)
+                      return CommandResult("", speak = false)
                   }
               }
 
@@ -1420,32 +1767,21 @@ jobs:
                       val projection = arrayOf(Telephony.Sms._ID)
                       val selection = "${Telephony.Sms.READ} = 0"
                       var count = 0
-                      context.contentResolver.query(uri, projection, selection, null, null)?.use { c ->
-                          count = c.count
-                      }
+                      context.contentResolver.query(uri, projection, selection, null, null)?.use { c -> count = c.count }
                       if (count == 0) "কোনো আনরিড মেসেজ নেই" else "মোট $count টি আনরিড মেসেজ আছে"
-                  } catch (e: SecurityException) {
-                      "মেসেজ পড়ার অনুমতি দিন"
-                  } catch (e: Exception) {
-                      "মেসেজ তথ্য পাওয়া যায়নি"
-                  }
+                  } catch (e: SecurityException) { "মেসেজ পড়ার অনুমতি দিন" }
+                  catch (e: Exception) { "মেসেজ তথ্য পাওয়া যায়নি" }
               }
 
               private fun lastCallInfo(cmd: String): String {
                   val uri = CallLog.Calls.CONTENT_URI
-                  val projection = arrayOf(
-                      CallLog.Calls.CACHED_NAME,
-                      CallLog.Calls.NUMBER,
-                      CallLog.Calls.TYPE
-                  )
+                  val projection = arrayOf(CallLog.Calls.CACHED_NAME, CallLog.Calls.NUMBER, CallLog.Calls.TYPE)
                   val missedOnly = cmd.contains("মিসড") || cmd.contains("missed") ||
                       cmd.contains("কে কল") || cmd.contains("who called")
                   val sel = if (missedOnly) "${CallLog.Calls.TYPE} = ${CallLog.Calls.MISSED_TYPE}" else null
                   var cursor: Cursor? = null
                   return try {
-                      cursor = context.contentResolver.query(
-                          uri, projection, sel, null, "${CallLog.Calls.DATE} DESC"
-                      )
+                      cursor = context.contentResolver.query(uri, projection, sel, null, "${CallLog.Calls.DATE} DESC")
                       if (cursor != null && cursor.moveToFirst()) {
                           val name = cursor.getString(0)
                           val number = cursor.getString(1)
@@ -1458,16 +1794,10 @@ jobs:
                               else -> "কল"
                           }
                           "শেষ কল: $who ($typeText)"
-                      } else {
-                          "কোনো মিসড বা সাম্প্রতিক কল পাওয়া যায়নি"
-                      }
-                  } catch (e: SecurityException) {
-                      "কল লগ দেখার অনুমতি দিন"
-                  } catch (e: Exception) {
-                      "কল তথ্য পাওয়া যায়নি"
-                  } finally {
-                      cursor?.close()
-                  }
+                      } else "কোনো মিসড বা সাম্প্রতিক কল পাওয়া যায়নি"
+                  } catch (e: SecurityException) { "কল লগ দেখার অনুমতি দিন" }
+                  catch (e: Exception) { "কল তথ্য পাওয়া যায়নি" }
+                  finally { cursor?.close() }
               }
 
               private fun typeCmd(cmd: String): CommandResult {
@@ -1481,23 +1811,12 @@ jobs:
               }
 
               private fun resolveContact(name: String): String? {
-                  val uri = Uri.withAppendedPath(
-                      ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI,
-                      Uri.encode(name)
-                  )
+                  val uri = Uri.withAppendedPath(ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI, Uri.encode(name))
                   var cursor: Cursor? = null
                   return try {
-                      cursor = context.contentResolver.query(
-                          uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null
-                      )
-                      if (cursor != null && cursor.moveToFirst()) {
-                          cursor.getString(0)?.replace(" ", "")
-                      } else null
-                  } catch (e: Exception) {
-                      null
-                  } finally {
-                      cursor?.close()
-                  }
+                      cursor = context.contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)
+                      if (cursor != null && cursor.moveToFirst()) cursor.getString(0)?.replace(" ", "") else null
+                  } catch (e: Exception) { null } finally { cursor?.close() }
               }
 
               private fun extractPhoneOrContact(cmd: String, keywords: List<String>): Pair<String?, String> {
@@ -1621,8 +1940,7 @@ jobs:
               private fun torch(cmd: String): String {
                   val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
                   val id = cm.cameraIdList.firstOrNull {
-                      cm.getCameraCharacteristics(it)
-                          .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                      cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
                   } ?: return ""
                   val on = cmd.contains("অন") || cmd.contains("on") || cmd.contains("জ্বাল") || cmd.contains("চালু")
                   cm.setTorchMode(id, on)
@@ -1631,9 +1949,7 @@ jobs:
 
               private fun screenshot(): String {
                   val svc = ScreenCaptureService.instance ?: return ""
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                      svc.capture()
-                  }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) svc.capture()
                   return ""
               }
 
@@ -1732,6 +2048,7 @@ jobs:
               private var recognizer: SpeechRecognizer? = null
               private val handler = Handler(Looper.getMainLooper())
               private var step = 0
+              private var isListening = false
               private lateinit var cmdHandler: CommandHandler
 
               override fun onCreate(savedInstanceState: Bundle?) {
@@ -1741,6 +2058,7 @@ jobs:
                       setShowWhenLocked(true)
                       setTurnScreenOn(true)
                   } else {
+                      @Suppress("DEPRECATION")
                       window.addFlags(
                           WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                               WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
@@ -1764,6 +2082,8 @@ jobs:
                           speakAndListen("মালিক বলুন")
                       }
                   }
+
+                  handler.postDelayed(Runnable { if (!isFinishing) finish() }, 25000)
               }
 
               private fun speakAndListen(text: String) {
@@ -1772,7 +2092,9 @@ jobs:
               }
 
               private fun startListening() {
-                  recognizer?.destroy()
+                  if (isListening) return
+                  isListening = true
+                  try { recognizer?.destroy() } catch (_: Exception) {}
                   recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                       SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
                   ) {
@@ -1787,9 +2109,15 @@ jobs:
                       override fun onBufferReceived(b: ByteArray?) {}
                       override fun onEndOfSpeech() {}
                       override fun onError(e: Int) {
-                          if (step > 0) finish()
+                          isListening = false
+                          if (step == 2) {
+                              handler.postDelayed(Runnable { startListening() }, 500)
+                          } else {
+                              handler.postDelayed(Runnable { if (!isFinishing) finish() }, 800)
+                          }
                       }
                       override fun onResults(results: Bundle?) {
+                          isListening = false
                           val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                               ?.firstOrNull()?.lowercase(Locale.getDefault()) ?: ""
                           handleWakeResult(text)
@@ -1799,49 +2127,88 @@ jobs:
                   })
                   val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (step == 2) "en-US" else "bn-BD")
-                  recognizer?.startListening(intent)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
+                  try { recognizer?.startListening(intent) } catch (_: Exception) { isListening = false }
+              }
+
+              private fun normalizeDigits(text: String): String {
+                  var s = text
+                  val bn = charArrayOf('০','১','২','৩','৪','৫','৬','৭','৮','৯')
+                  for (i in bn.indices) s = s.replace(bn[i], ('0' + i))
+                  s = s
+                      .replace("এক", "1").replace("দুই", "2").replace("তিন", "3").replace("চার", "4")
+                      .replace("পাঁচ", "5").replace("ছয়", "6").replace("সাত", "7").replace("আট", "8")
+                      .replace("নয়", "9").replace("শূন্য", "0").replace("জিরো", "0")
+                      .replace("one", "1").replace("two", "2").replace("three", "3").replace("four", "4")
+                      .replace("five", "5").replace("six", "6").replace("seven", "7").replace("eight", "8")
+                      .replace("nine", "9").replace("zero", "0")
+                  return s.replace(Regex("[^0-9]"), "")
               }
 
               private fun handleWakeResult(text: String) {
+                  if (text.isBlank()) {
+                      handler.postDelayed(Runnable { startListening() }, 400)
+                      return
+                  }
                   if (step == 1) {
-                      if (text.contains("লক") || text.contains("unlock") || text.contains("খোল")) {
-                          step = 2
-                          speakAndListen("পাসওয়ার্ড বলুন")
-                      } else {
-                          val res = cmdHandler.execute(text)
-                          if (res.speak && res.text.isNotEmpty()) {
-                              tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "wake_ans")
+                      when {
+                          text.contains("উপরের দিকে") || text.contains("উপরে") || text.contains("swipe up") || text.contains("টানো") -> {
+                              ScreenCaptureService.instance?.scroll("down")
+                              handler.postDelayed(Runnable { startListening() }, 800)
                           }
-                          if (res.showOverlay && res.text.isNotEmpty()) {
-                              OverlayHelper.showAnswer(this, res.text)
+                          text.contains("পাসওয়ার্ড") || text.contains("পিন") || text.contains("password") || text.contains("pin") -> {
+                              step = 2
+                              speakAndListen("পাসওয়ার্ড বলুন")
                           }
-                          handler.postDelayed(Runnable { finish() }, 1000)
+                          text.contains("লক") || text.contains("unlock") || text.contains("খোল") -> {
+                              step = 2
+                              speakAndListen("পাসওয়ার্ড বলুন")
+                          }
+                          else -> {
+                              val res = cmdHandler.execute(text)
+                              if (res.speak && res.text.isNotEmpty()) {
+                                  tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "wake_ans")
+                              }
+                              if (res.showOverlay && res.text.isNotEmpty()) {
+                                  OverlayHelper.showAnswer(this, res.text)
+                              }
+                              handler.postDelayed(Runnable { startListening() }, 1000)
+                          }
                       }
                   } else if (step == 2) {
-                      val normalized = text
-                          .replace("এক", "1").replace("দুই", "2").replace("তিন", "3").replace("চার", "4")
-                          .replace("পাঁচ", "5").replace("ছয়", "6").replace("সাত", "7").replace("আট", "8")
-                          .replace("নয়", "9").replace("শূন্য", "0").replace("জিরো", "0")
-                          .replace("one", "1").replace("two", "2").replace("three", "3").replace("four", "4")
-                          .replace("five", "5").replace("six", "6").replace("seven", "7").replace("eight", "8")
-                          .replace("nine", "9").replace("zero", "0")
-                          .replace(Regex("[^0-9]"), "")
-                      if (normalized == "1234") {
+                      if (text.contains("টিক") || text.contains("ঠিক চিহ্ন") || text.contains("আনলক") ||
+                          text.contains("unlock") || text.contains("চাপ") || text.contains("click")) {
+                          ScreenCaptureService.instance?.pressTickOrUnlock()
                           val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                              km.requestDismissKeyguard(this, null)
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) km.requestDismissKeyguard(this, null)
+                          handler.postDelayed(Runnable { finish() }, 1000)
+                          return
+                      }
+                      val digits = normalizeDigits(text)
+                      if (digits.length >= 4) {
+                          if (PinManager.verify(this, digits)) {
+                              val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                  km.requestDismissKeyguard(this, null)
+                              }
+                              ScreenCaptureService.instance?.typeText(digits)
+                              handler.postDelayed(Runnable {
+                                  ScreenCaptureService.instance?.pressTickOrUnlock()
+                                  finish()
+                              }, 700)
+                          } else {
+                              tts?.speak("ভুল পাসওয়ার্ড", TextToSpeech.QUEUE_FLUSH, null, "wrong_pin")
+                              handler.postDelayed(Runnable { startListening() }, 900)
                           }
                       } else {
-                          tts?.speak("ভুল পাসওয়ার্ড", TextToSpeech.QUEUE_FLUSH, null, "wrong_pin")
+                          handler.postDelayed(Runnable { startListening() }, 400)
                       }
-                      handler.postDelayed(Runnable { finish() }, 800)
                   }
               }
 
               override fun onDestroy() {
                   handler.removeCallbacksAndMessages(null)
-                  recognizer?.destroy()
+                  try { recognizer?.destroy() } catch (_: Exception) {}
                   tts?.shutdown()
                   super.onDestroy()
               }
@@ -1875,6 +2242,7 @@ jobs:
           import android.speech.RecognizerIntent
           import android.speech.SpeechRecognizer
           import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
           import android.telephony.PhoneStateListener
           import android.telephony.TelephonyManager
           import androidx.core.app.NotificationCompat
@@ -1892,12 +2260,11 @@ jobs:
               private lateinit var handler: CommandHandler
               private var tts: TextToSpeech? = null
               private var isListening = false
+              private var isSpeaking = false
               private var toggleEnglish = false
               private var lowBatteryAlerted = false
-              private var wakeLock: PowerManager.WakeLock? = null
               private var isPhoneCallActive = false
-              private var lastSpokenText = ""
-              private var lastSpokenTime = 0L
+              private var wakeLock: PowerManager.WakeLock? = null
               private var telephonyManager: TelephonyManager? = null
               private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -1933,10 +2300,10 @@ jobs:
                           TelephonyManager.CALL_STATE_RINGING,
                           TelephonyManager.CALL_STATE_OFFHOOK -> {
                               isPhoneCallActive = true
-                              mainHandler.post {
+                              mainHandler.post(Runnable {
                                   try { speechRecognizer.stopListening() } catch (_: Exception) {}
                                   isListening = false
-                              }
+                              })
                           }
                           TelephonyManager.CALL_STATE_IDLE -> {
                               if (isPhoneCallActive) {
@@ -1950,17 +2317,18 @@ jobs:
 
               private fun speakText(text: String, utteranceId: String) {
                   if (text.isBlank()) return
-                  lastSpokenText = text.lowercase(Locale.getDefault()).trim()
-                  lastSpokenTime = System.currentTimeMillis()
-                  tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-              }
-
-              private fun isSelfEcho(text: String): Boolean {
-                  if (lastSpokenText.isEmpty()) return false
-                  val now = System.currentTimeMillis()
-                  if (now - lastSpokenTime > 4500) return false
-                  val lower = text.lowercase(Locale.getDefault()).trim()
-                  return lower == lastSpokenText || lastSpokenText.contains(lower) || lower.contains(lastSpokenText)
+                  isSpeaking = true
+                  try { speechRecognizer.stopListening() } catch (_: Exception) {}
+                  isListening = false
+                  val t = tts ?: run { isSpeaking = false; return }
+                  t.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+                  val fallbackMs = (text.length * 90L + 2500L).coerceAtMost(15000L)
+                  mainHandler.postDelayed(Runnable {
+                      if (isSpeaking) {
+                          isSpeaking = false
+                          if (isRunning && !isInCallNow()) startListening()
+                      }
+                  }, fallbackMs)
               }
 
               private fun isInCallNow(): Boolean {
@@ -1970,44 +2338,21 @@ jobs:
                   return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
               }
 
-              override fun onCreate() {
-                  super.onCreate()
-                  isRunning = true
-                  handler = CommandHandler(this)
-
-                  val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-                  wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyVoice::BgWakeLock")
-                  wakeLock?.acquire(10 * 60 * 1000L)
-
-                  tts = TextToSpeech(this) { status ->
-                      if (status == TextToSpeech.SUCCESS) {
-                          val bn = Locale("bn", "BD")
-                          if ((tts?.isLanguageAvailable(bn) ?: 0) >= TextToSpeech.LANG_AVAILABLE) {
-                              tts?.language = bn
-                          }
-                          val attrs = AudioAttributes.Builder()
-                              .setUsage(AudioAttributes.USAGE_MEDIA)
-                              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                              .build()
-                          tts?.setAudioAttributes(attrs)
-                      }
-                  }
-
-                  createNotificationChannel()
-                  startForegroundWithType(buildNotification("🎤 সেরু একটানা শুনছে (ভিডিও সাউন্ড চালু রেখে)..."))
-
-                  val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-                  if (Build.VERSION.SDK_INT >= 33) {
-                      registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                  } else {
-                      registerReceiver(batteryReceiver, filter)
-                  }
-
+              private fun renewWakeLock() {
                   try {
-                      telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
-                      telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
+                      if (wakeLock == null) {
+                          val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                          wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyVoice::BgWakeLock")
+                      }
+                      if (wakeLock?.isHeld != true) {
+                          @Suppress("DEPRECATION")
+                          wakeLock?.acquire(60 * 60 * 1000L)
+                      }
                   } catch (_: Exception) {}
+              }
 
+              private fun createRecognizer() {
+                  try { speechRecognizer.destroy() } catch (_: Exception) {}
                   speechRecognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                       SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
                   ) {
@@ -2015,7 +2360,10 @@ jobs:
                   } else {
                       SpeechRecognizer.createSpeechRecognizer(this)
                   }
+                  attachListener()
+              }
 
+              private fun attachListener() {
                   speechRecognizer.setRecognitionListener(object : RecognitionListener {
                       override fun onReadyForSpeech(params: Bundle?) {}
                       override fun onBeginningOfSpeech() {}
@@ -2024,19 +2372,26 @@ jobs:
                       override fun onEndOfSpeech() {}
                       override fun onError(error: Int) {
                           isListening = false
-                          if (!isInCallNow() && isRunning) {
+                          if (error == SpeechRecognizer.ERROR_CLIENT ||
+                              error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                              error == SpeechRecognizer.ERROR_AUDIO) {
+                              createRecognizer()
+                          }
+                          if (isRunning && !isInCallNow() && !isSpeaking) {
                               toggleEnglish = !toggleEnglish
-                              mainHandler.postDelayed(Runnable { startListening() }, 30)
+                              mainHandler.postDelayed(Runnable { startListening() }, 650)
                           }
                       }
                       override fun onResults(results: Bundle?) {
                           isListening = false
                           val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                               ?.firstOrNull() ?: ""
-                          if (text.isNotEmpty() && !isSelfEcho(text)) {
+                          if (text.isNotEmpty()) {
                               val lower = text.lowercase(Locale.getDefault()).trim()
-                              if (lower.contains("সেরু") || lower.contains("seru") ||
-                                  lower.contains("শেরু") || lower.contains("seeru") || lower == "সেরু") {
+                              val wake = lower.contains("সেরু") || lower.contains("seru") ||
+                                  lower.contains("শেরু") || lower.contains("seeru") ||
+                                  lower.contains("সেল") || lower.contains("sale")
+                              if (wake) {
                                   mainHandler.post(Runnable {
                                       val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
                                       wakeIntent.addFlags(
@@ -2060,40 +2415,107 @@ jobs:
                                   }).start()
                               }
                           }
-                          if (!isInCallNow() && isRunning) {
+                          renewWakeLock()
+                          if (isRunning && !isInCallNow() && !isSpeaking) {
                               toggleEnglish = !toggleEnglish
-                              mainHandler.postDelayed(Runnable { startListening() }, 30)
+                              mainHandler.postDelayed(Runnable { startListening() }, 650)
                           }
                       }
                       override fun onPartialResults(partialResults: Bundle?) {}
                       override fun onEvent(eventType: Int, params: Bundle?) {}
                   })
+              }
 
+              override fun onCreate() {
+                  super.onCreate()
+                  isRunning = true
+                  handler = CommandHandler(this)
+                  renewWakeLock()
+
+                  tts = TextToSpeech(this) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          val bn = Locale("bn", "BD")
+                          if ((tts?.isLanguageAvailable(bn) ?: 0) >= TextToSpeech.LANG_AVAILABLE) {
+                              tts?.language = bn
+                          }
+                          val attrs = AudioAttributes.Builder()
+                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                              .build()
+                          tts?.setAudioAttributes(attrs)
+                          tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                              override fun onStart(utteranceId: String?) {}
+                              override fun onDone(utteranceId: String?) {
+                                  isSpeaking = false
+                                  mainHandler.postDelayed(Runnable {
+                                      if (isRunning && !isInCallNow()) startListening()
+                                  }, 350)
+                              }
+                              @Deprecated("Deprecated in Java")
+                              override fun onError(utteranceId: String?) {
+                                  isSpeaking = false
+                                  mainHandler.postDelayed(Runnable {
+                                      if (isRunning && !isInCallNow()) startListening()
+                                  }, 350)
+                              }
+                          })
+                      } else {
+                          isSpeaking = false
+                      }
+                  }
+
+                  createNotificationChannel()
+                  startForegroundWithType(buildNotification("🎤 সেরু একটানা শুনছে (ভিডিও সাউন্ড চালু রেখে)..."))
+
+                  val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                  } else {
+                      registerReceiver(batteryReceiver, filter)
+                  }
+
+                  try {
+                      telephonyManager = getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+                      @Suppress("DEPRECATION")
+                      telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
+                  } catch (_: Exception) {}
+
+                  speechRecognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                      SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+                  ) {
+                      SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+                  } else {
+                      SpeechRecognizer.createSpeechRecognizer(this)
+                  }
+                  attachListener()
                   startListening()
+
+                  val renewRunnable = object : Runnable {
+                      override fun run() {
+                          if (isRunning) {
+                              renewWakeLock()
+                              mainHandler.postDelayed(this, 45 * 60 * 1000L)
+                          }
+                      }
+                  }
+                  mainHandler.postDelayed(renewRunnable, 45 * 60 * 1000L)
               }
 
               private fun startListening() {
-                  if (isListening || !isRunning || isInCallNow()) {
-                      if (isRunning && isInCallNow()) {
-                          mainHandler.postDelayed(Runnable { startListening() }, 500)
-                      }
-                      return
-                  }
+                  if (isListening || !isRunning || isInCallNow() || isSpeaking) return
                   isListening = true
                   val lang = if (toggleEnglish) "en-US" else "bn-BD"
                   val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                  intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                  // দীর্ঘ সেশন যাতে মাইক দ্রুত বন্ধ না হয়
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 10000L)
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 5000L)
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 15000L)
+                  intent.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 6000L)
+                  intent.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 3000L)
+                  intent.putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 10000L)
                   try {
                       speechRecognizer.startListening(intent)
                   } catch (e: Exception) {
                       isListening = false
-                      mainHandler.postDelayed(Runnable { startListening() }, 200)
+                      mainHandler.postDelayed(Runnable { startListening() }, 500)
                   }
               }
 
@@ -2184,6 +2606,7 @@ jobs:
           import android.text.InputType
           import android.widget.Button
           import android.widget.EditText
+          import android.widget.LinearLayout
           import android.widget.TextView
           import android.widget.Toast
           import androidx.appcompat.app.AlertDialog
@@ -2194,7 +2617,6 @@ jobs:
 
           class MainActivity : AppCompatActivity() {
 
-              private val SECRET_PIN = "1234"
               private lateinit var speechRecognizer: SpeechRecognizer
               private lateinit var tvResult: TextView
               private lateinit var tvStatus: TextView
@@ -2211,6 +2633,7 @@ jobs:
                   tvResult = findViewById(R.id.tvResult)
                   tvStatus = findViewById(R.id.tvStatus)
                   val btnBgService = findViewById<Button>(R.id.btnBgService)
+                  val btnChangePin = findViewById<Button>(R.id.btnChangePin)
                   val btnOverlay = findViewById<Button>(R.id.btnOverlay)
                   val btnAccessibility = findViewById<Button>(R.id.btnAccessibility)
                   val btnUsageAccess = findViewById<Button>(R.id.btnUsageAccess)
@@ -2277,6 +2700,8 @@ jobs:
                       mainHandler.postDelayed(Runnable { updateBgButton(btnBgService) }, 500)
                   }
 
+                  btnChangePin.setOnClickListener { showChangePinDialog() }
+
                   btnOverlay.setOnClickListener {
                       startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                   }
@@ -2321,6 +2746,73 @@ jobs:
                   }
 
                   showPinLock()
+                  handleChangePinIntent(intent)
+              }
+
+              override fun onNewIntent(intent: Intent) {
+                  super.onNewIntent(intent)
+                  setIntent(intent)
+                  handleChangePinIntent(intent)
+              }
+
+              private fun handleChangePinIntent(intent: Intent?) {
+                  if (intent?.getBooleanExtra("open_change_pin", false) == true) {
+                      intent.removeExtra("open_change_pin")
+                      showChangePinDialog()
+                  }
+              }
+
+              private fun showChangePinDialog() {
+                  val container = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(50, 30, 50, 10)
+                  }
+                  val etCurrent = EditText(this).apply {
+                      hint = "বর্তমান পাসওয়ার্ড"
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                  }
+                  val etNew = EditText(this).apply {
+                      hint = "নতুন পাসওয়ার্ড (৪+ সংখ্যা)"
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                  }
+                  val etConfirm = EditText(this).apply {
+                      hint = "নতুন পাসওয়ার্ড আবার লিখুন"
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                  }
+                  container.addView(etCurrent)
+                  container.addView(etNew)
+                  container.addView(etConfirm)
+
+                  val dialog = AlertDialog.Builder(this)
+                      .setTitle("🔑 পাসওয়ার্ড পরিবর্তন")
+                      .setView(container)
+                      .setPositiveButton("সেভ করুন", null)
+                      .setNegativeButton("বাতিল", null)
+                      .create()
+
+                  dialog.setOnShowListener {
+                      dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                          val cur = etCurrent.text.toString().trim()
+                          val nw = etNew.text.toString().trim()
+                          val cf = etConfirm.text.toString().trim()
+                          if (!PinManager.verify(this, cur)) {
+                              Toast.makeText(this, "বর্তমান পাসওয়ার্ড ভুল", Toast.LENGTH_SHORT).show()
+                              return@setOnClickListener
+                          }
+                          if (nw.length < 4) {
+                              Toast.makeText(this, "নতুন পাসওয়ার্ড কমপক্ষে ৪ সংখ্যার দিন", Toast.LENGTH_SHORT).show()
+                              return@setOnClickListener
+                          }
+                          if (nw != cf) {
+                              Toast.makeText(this, "নতুন পাসওয়ার্ড দুটি মিলছে না", Toast.LENGTH_SHORT).show()
+                              return@setOnClickListener
+                          }
+                          PinManager.setPin(this, nw)
+                          Toast.makeText(this, "পাসওয়ার্ড সফলভাবে পরিবর্তন হয়েছে", Toast.LENGTH_SHORT).show()
+                          dialog.dismiss()
+                      }
+                  }
+                  dialog.show()
               }
 
               private fun updateBgButton(btn: Button) {
@@ -2331,7 +2823,7 @@ jobs:
               private fun showPinLock() {
                   val input = EditText(this)
                   input.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                  input.hint = "গোপন PIN দিন (1234)"
+                  input.hint = "গোপন পাসওয়ার্ড দিন"
                   val dialog = AlertDialog.Builder(this)
                       .setTitle("🔒 সেরু ব্যক্তিগত ভয়েস অ্যাপ")
                       .setView(input)
@@ -2340,9 +2832,9 @@ jobs:
                       .create()
                   dialog.setOnShowListener {
                       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                          if (input.text.toString() == SECRET_PIN) dialog.dismiss()
+                          if (PinManager.verify(this, input.text.toString())) dialog.dismiss()
                           else {
-                              Toast.makeText(this, "ভুল PIN!", Toast.LENGTH_SHORT).show()
+                              Toast.makeText(this, "ভুল পাসওয়ার্ড!", Toast.LENGTH_SHORT).show()
                               input.text.clear()
                           }
                       }
@@ -2403,7 +2895,7 @@ jobs:
 
               override fun onDestroy() {
                   mainHandler.removeCallbacksAndMessages(null)
-                  speechRecognizer.destroy()
+                  try { speechRecognizer.destroy() } catch (_: Exception) {}
                   tts.shutdown()
                   super.onDestroy()
               }
