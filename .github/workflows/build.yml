@@ -84,8 +84,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 4
-                  versionName "4.0"
+                  versionCode 5
+                  versionName "4.1"
               }
               buildTypes {
                   release {
@@ -295,6 +295,8 @@ jobs:
           import android.os.Build
           import android.os.Bundle
           import android.os.Environment
+          import android.os.Handler
+          import android.os.Looper
           import android.view.Display
           import android.view.accessibility.AccessibilityEvent
           import android.view.accessibility.AccessibilityNodeInfo
@@ -309,6 +311,8 @@ jobs:
                   var instance: ScreenCaptureService? = null
               }
 
+              private val mainHandler = Handler(Looper.getMainLooper())
+
               override fun onServiceConnected() {
                   instance = this
               }
@@ -317,45 +321,51 @@ jobs:
               override fun onInterrupt() {}
 
               fun performGlobal(action: Int) {
-                  performGlobalAction(action)
+                  mainHandler.post { performGlobalAction(action) }
               }
 
               fun scroll(direction: String) {
-                  val metrics = resources.displayMetrics
-                  val w = metrics.widthPixels.toFloat()
-                  val h = metrics.heightPixels.toFloat()
+                  mainHandler.post {
+                      val metrics = resources.displayMetrics
+                      val w = metrics.widthPixels.toFloat()
+                      val h = metrics.heightPixels.toFloat()
 
-                  val startY: Float
-                  val endY: Float
-                  if (direction == "down") {
-                      startY = h * 0.78f
-                      endY = h * 0.22f
-                  } else {
-                      startY = h * 0.22f
-                      endY = h * 0.78f
+                      val startY: Float
+                      val endY: Float
+                      if (direction == "down") {
+                          startY = h * 0.78f
+                          endY = h * 0.22f
+                      } else {
+                          startY = h * 0.22f
+                          endY = h * 0.78f
+                      }
+
+                      val path = Path().apply {
+                          moveTo(w / 2f, startY)
+                          lineTo(w / 2f, endY)
+                      }
+
+                      val gesture = GestureDescription.Builder()
+                          .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
+                          .build()
+
+                      dispatchGesture(gesture, null, null)
                   }
-
-                  val path = Path().apply {
-                      moveTo(w / 2f, startY)
-                      lineTo(w / 2f, endY)
-                  }
-
-                  val gesture = GestureDescription.Builder()
-                      .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
-                      .build()
-
-                  dispatchGesture(gesture, null, null)
               }
 
               fun typeText(text: String): Boolean {
-                  val root = rootInActiveWindow ?: return false
-                  var node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                  if (node == null) node = findEditableNode(root)
-                  if (node == null) return false
-                  val args = Bundle().apply {
-                      putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                  mainHandler.post {
+                      val root = rootInActiveWindow ?: return@post
+                      var node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                      if (node == null) node = findEditableNode(root)
+                      if (node != null) {
+                          val args = Bundle().apply {
+                              putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                          }
+                          node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                      }
                   }
-                  return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                  return true
               }
 
               private fun findEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -407,8 +417,6 @@ jobs:
           package com.myvoice.assistant
 
           import android.accessibilityservice.AccessibilityService
-          import android.content.ClipData
-          import android.content.ClipboardManager
           import android.content.Context
           import android.content.Intent
           import android.database.Cursor
@@ -427,8 +435,8 @@ jobs:
           import java.io.InputStreamReader
           import java.net.HttpURLConnection
           import java.net.URL
-          java.net.URLEncoder
-          java.text.SimpleDateFormat
+          import java.net.URLEncoder
+          import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
 
@@ -646,8 +654,8 @@ jobs:
                   if (text.isEmpty()) return CommandResult("কী টাইপ করব তা বলুন", speak = false)
                   val svc = ScreenCaptureService.instance
                       ?: return CommandResult("আগে Accessibility সার্ভিস চালু করুন", speak = true)
-                  val ok = svc.typeText(text)
-                  return CommandResult(if (ok) "টাইপ করা হয়েছে" else "টেক্সট বক্সে ফোকাস নেই", speak = false)
+                  svc.typeText(text)
+                  return CommandResult("টাইপ করা হয়েছে", speak = false)
               }
 
               private fun globalSilent(action: Int, msg: String): CommandResult {
@@ -762,10 +770,7 @@ jobs:
                   }
                   if (number != null) {
                       val clean = if (number.startsWith("0")) "88${number.drop(1)}" else number
-                      val uri = when (pkg) {
-                          "com.whatsapp" -> Uri.parse("https://wa.me/$clean")
-                          else -> Uri.parse("https://wa.me/$clean")
-                      }
+                      val uri = Uri.parse("https://wa.me/$clean")
                       val intent = Intent(Intent.ACTION_VIEW, uri).apply { setPackage(pkg) }
                       return try {
                           launch(intent)
@@ -796,7 +801,6 @@ jobs:
                   var body = if (clean.contains("বল")) clean.substringAfter("বল").trim() else ""
                   if (body.isEmpty() && clean.contains("লিখে")) body = clean.substringAfter("লিখে").replace("সেন্ড কর", "").replace("পাঠাও", "").trim()
 
-                  // হোয়াটসঅ্যাপে মেসেজ হলে সরাসরি wa.me লিংক
                   if (cmd.contains("হোয়াটসঅ্যাপ") || cmd.contains("whatsapp")) {
                       val num = if (target.startsWith("0")) "88${target.drop(1)}" else target
                       val encoded = Uri.encode(body)
@@ -1032,7 +1036,6 @@ jobs:
               }
 
               private fun askQuestion(cmd: String): String? {
-                  // সাধারণ গণিত (যেমন: ২+২ কত / 5+6)
                   val mathMatch = Regex("([0-9]+)\\s*([+\\-*/x×])\\s*([0-9]+)").find(cmd)
                   if (mathMatch != null) {
                       val a = mathMatch.groupValues[1].toDoubleOrNull()
@@ -1093,6 +1096,7 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/myvoice/assistant/WakeUpActivity.kt
           package com.myvoice.assistant
 
+          import android.app.Activity
           import android.app.KeyguardManager
           import android.content.Context
           import android.os.Build
@@ -1105,15 +1109,14 @@ jobs:
           import android.speech.tts.TextToSpeech
           import android.view.WindowManager
           import android.widget.Toast
-          import androidx.appcompat.app.AppCompatActivity
           import java.util.Locale
 
-          class WakeUpActivity : AppCompatActivity() {
+          class WakeUpActivity : Activity() {
 
               private var tts: TextToSpeech? = null
               private var recognizer: SpeechRecognizer? = null
               private val handler = Handler(Looper.getMainLooper())
-              private var step = 0 // 0: greeting, 1: waiting for unlock cmd, 2: waiting for password
+              private var step = 0
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -1137,7 +1140,7 @@ jobs:
                               tts?.language = bn
                           }
                           step = 1
-                          speakAndListen("জি বস বলুন")
+                          speakAndListen("মালিক বলুন")
                       }
                   }
               }
@@ -1192,7 +1195,7 @@ jobs:
                           .replace("five", "5").replace("six", "6").replace("seven", "7").replace("eight", "8")
                           .replace("nine", "9").replace("zero", "0")
                           .replace(Regex("[^0-9]"), "")
-                      if (normalized == "1234" || normalized == "০১২৩৪") {
+                      if (normalized == "1234") {
                           val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
                           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                               km.requestDismissKeyguard(this, null)
@@ -1293,6 +1296,7 @@ jobs:
 
                   val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                   wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyVoice::BgWakeLock")
+                  @Suppress("DEPRECATION")
                   wakeLock?.acquire(10 * 60 * 1000L)
 
                   tts = TextToSpeech(this) { status ->
@@ -1306,7 +1310,13 @@ jobs:
 
                   createNotificationChannel()
                   startForegroundWithType(buildNotification("🎤 সেরু সবসময় শুনছে..."))
-                  registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+
+                  val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                  } else {
+                      registerReceiver(batteryReceiver, filter)
+                  }
 
                   speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                   speechRecognizer.setRecognitionListener(object : RecognitionListener {
@@ -1330,11 +1340,10 @@ jobs:
                           val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                               ?.firstOrNull() ?: ""
                           if (text.isNotEmpty()) {
-                              mainHandler.post {
-                                  val lower = text.lowercase(Locale.getDefault()).trim()
-                                  // ওকে ডাকলে (সেরু / Seru) স্ক্রিন জাগবে
-                                  if (lower.contains("সেরু") || lower.contains("seru") ||
-                                      lower.contains("শেরু") || lower == "সেরু") {
+                              val lower = text.lowercase(Locale.getDefault()).trim()
+                              if (lower.contains("সেরু") || lower.contains("seru") ||
+                                  lower.contains("শেরু") || lower == "সেরু") {
+                                  mainHandler.post {
                                       val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java).apply {
                                           addFlags(
                                               Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -1343,14 +1352,18 @@ jobs:
                                           )
                                       }
                                       startActivity(wakeIntent)
-                                  } else {
-                                      val res = handler.execute(text)
-                                      if (res.speak) {
-                                          tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "bg_cmd")
-                                      } else {
-                                          Toast.makeText(applicationContext, "👉 ${res.text}", Toast.LENGTH_SHORT).show()
-                                      }
                                   }
+                              } else {
+                                  Thread {
+                                      val res = handler.execute(text)
+                                      mainHandler.post {
+                                          if (res.speak) {
+                                              tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "bg_cmd")
+                                          } else {
+                                              Toast.makeText(applicationContext, "👉 ${res.text}", Toast.LENGTH_SHORT).show()
+                                          }
+                                      }
+                                  }.start()
                               }
                           }
                           if (isRunning) {
@@ -1634,11 +1647,15 @@ jobs:
               }
 
               private fun processCommand(command: String) {
-                  val res = handler.execute(command)
-                  tvResult.text = "👉 ${res.text}"
-                  if (res.speak) {
-                      tts.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "cmd")
-                  }
+                  Thread {
+                      val res = handler.execute(command)
+                      mainHandler.post {
+                          tvResult.text = "👉 ${res.text}"
+                          if (res.speak) {
+                              tts.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "cmd")
+                          }
+                      }
+                  }.start()
               }
 
               private fun startListening() {
