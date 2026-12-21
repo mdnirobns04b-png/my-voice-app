@@ -84,8 +84,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 10
-                  versionName "5.2"
+                  versionCode 11
+                  versionName "5.3"
               }
               buildTypes {
                   release {
@@ -264,7 +264,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু ৫.২ প্রস্তুত"
+                      android:text="🎤 সেরু ৫.৩ প্রস্তুত"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -354,9 +354,9 @@ jobs:
               private var currentView: TextView? = null
 
               fun showAnswer(context: Context, text: String) {
-                  mainHandler.post {
+                  mainHandler.post(Runnable {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
-                          !Settings.canDrawOverlays(context)) return@post
+                          !Settings.canDrawOverlays(context)) return@Runnable
                       try {
                           val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
                           currentView?.let {
@@ -391,14 +391,14 @@ jobs:
                           }
                           wm.addView(tv, params)
                           currentView = tv
-                          mainHandler.postDelayed({
+                          mainHandler.postDelayed(Runnable {
                               try {
                                   wm.removeView(tv)
                                   if (currentView === tv) currentView = null
                               } catch (_: Exception) {}
                           }, 7000)
                       } catch (_: Exception) {}
-                  }
+                  })
               }
           }
           EOF
@@ -552,14 +552,14 @@ jobs:
 
               fun clickText(text: String): Boolean {
                   mainHandler.post(Runnable {
-                      val root = rootInActiveWindow ?: return@post
+                      val root = rootInActiveWindow ?: return@Runnable
                       val node = findNodeByTextOrDesc(root, text)
                       if (node != null) {
                           var curr: AccessibilityNodeInfo? = node
                           while (curr != null) {
                               if (curr.isClickable) {
                                   curr.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                                  return@post
+                                  return@Runnable
                               }
                               curr = curr.parent
                           }
@@ -747,7 +747,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/5.2")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/5.3")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -760,7 +760,7 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/5.2")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/5.3")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
@@ -1476,7 +1476,7 @@ jobs:
                       val li = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
                       if (li != null) {
                           launch(li)
-                          mainHandler.postDelayed({ ScreenCaptureService.instance?.clickByTextOrPlay() }, 2500)
+                          mainHandler.postDelayed(Runnable { ScreenCaptureService.instance?.clickByTextOrPlay() }, 2500)
                       }
                       return ""
                   }
@@ -1487,7 +1487,7 @@ jobs:
                   ytIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   try {
                       context.startActivity(ytIntent)
-                      mainHandler.postDelayed({ ScreenCaptureService.instance?.clickByTextOrPlay() }, 2800)
+                      mainHandler.postDelayed(Runnable { ScreenCaptureService.instance?.clickByTextOrPlay() }, 2800)
                   } catch (_: Exception) {
                       val webIntent = Intent(Intent.ACTION_VIEW, searchUri)
                       webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -1645,7 +1645,7 @@ jobs:
 
               private fun speakAndListen(text: String) {
                   tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wake")
-                  handler.postDelayed({ startListening() }, 900)
+                  handler.postDelayed(Runnable { startListening() }, 900)
               }
 
               private fun startListening() {
@@ -1693,7 +1693,7 @@ jobs:
                           if (res.showOverlay && res.text.isNotEmpty()) {
                               OverlayHelper.showAnswer(this, res.text)
                           }
-                          handler.postDelayed({ finish() }, 1200)
+                          handler.postDelayed(Runnable { finish() }, 1200)
                       }
                   } else if (step == 2) {
                       val normalized = text
@@ -1712,7 +1712,7 @@ jobs:
                       } else {
                           tts?.speak("ভুল পাসওয়ার্ড", TextToSpeech.QUEUE_FLUSH, null, "wrong_pin")
                       }
-                      handler.postDelayed({ finish() }, 800)
+                      handler.postDelayed(Runnable { finish() }, 800)
                   }
               }
 
@@ -1782,7 +1782,7 @@ jobs:
                       if (level in 1..20 && !charging) {
                           if (!lowBatteryAlerted) {
                               lowBatteryAlerted = true
-                              mainHandler.post {
+                              mainHandler.post(Runnable {
                                   val msg = "মালিক চার্জ দেন"
                                   tts?.speak(msg, TextToSpeech.QUEUE_FLUSH, null, "low_battery")
                                   OverlayHelper.showAnswer(applicationContext, msg)
@@ -1790,7 +1790,7 @@ jobs:
                                       val tone = ToneGenerator(AudioManager.STREAM_ALARM, 80)
                                       tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 800)
                                   } catch (_: Exception) {}
-                              }
+                              })
                           }
                       } else if (level > 25 || charging) {
                           lowBatteryAlerted = false
@@ -1850,7 +1850,7 @@ jobs:
                           restoreMediaVolumeIfNeeded()
                           toggleEnglish = !toggleEnglish
                           if (isRunning) {
-                              mainHandler.postDelayed({ startListening() }, 900)
+                              mainHandler.postDelayed(Runnable { startListening() }, 900)
                           }
                       }
                       override fun onResults(results: Bundle?) {
@@ -1862,7 +1862,7 @@ jobs:
                               val lower = text.lowercase(Locale.getDefault()).trim()
                               if (lower.contains("সেরু") || lower.contains("seru") ||
                                   lower.contains("শেরু") || lower.contains("seeru")) {
-                                  mainHandler.post {
+                                  mainHandler.post(Runnable {
                                       val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
                                       wakeIntent.addFlags(
                                           Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -1870,7 +1870,7 @@ jobs:
                                               Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                                       )
                                       startActivity(wakeIntent)
-                                  }
+                                  })
                               } else {
                                   Thread(Runnable {
                                       val res = handler.execute(text)
@@ -1887,7 +1887,7 @@ jobs:
                           }
                           toggleEnglish = !toggleEnglish
                           if (isRunning) {
-                              mainHandler.postDelayed({ startListening() }, 900)
+                              mainHandler.postDelayed(Runnable { startListening() }, 900)
                           }
                       }
                       override fun onPartialResults(partialResults: Bundle?) {}
@@ -1929,7 +1929,7 @@ jobs:
                   } catch (e: Exception) {
                       isListening = false
                       restoreMediaVolumeIfNeeded()
-                      mainHandler.postDelayed({ startListening() }, 1000)
+                      mainHandler.postDelayed(Runnable { startListening() }, 1000)
                   }
               }
 
@@ -2109,7 +2109,7 @@ jobs:
                           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
                           tvStatus.text = "সেরু ব্যাকগ্রাউন্ডে শুনছে (ভিডিও সাউন্ড অক্ষুণ্ণ)..."
                       }
-                      mainHandler.postDelayed({ updateBgButton(btnBgService) }, 500)
+                      mainHandler.postDelayed(Runnable { updateBgButton(btnBgService) }, 500)
                   }
 
                   btnOverlay.setOnClickListener {
