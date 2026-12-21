@@ -1,0 +1,869 @@
+name: Build Voice Assistant APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.2
+
+      - name: Accept Android Licenses
+        run: |
+          export ANDROID_HOME=$ANDROID_SDK_ROOT
+          mkdir -p $ANDROID_HOME/licenses
+          echo "24333f8a63b6825ea9c5514f83c2829b004d1fee" > $ANDROID_HOME/licenses/android-sdk-license
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
+
+      - name: Generate Android Project
+        run: |
+          mkdir -p app/src/main/java/com/myvoice/assistant
+          mkdir -p app/src/main/res/layout
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/main/res/values
+
+          cat << 'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "MyVoiceAssistant"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
+          }
+          EOF
+
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          android.nonTransitiveRClass=true
+          EOF
+
+          cat << 'EOF' > app/build.gradle
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.myvoice.assistant'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId "com.myvoice.assistant"
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = '17'
+              }
+          }
+          dependencies {
+              implementation 'androidx.appcompat:appcompat:1.6.1'
+              implementation 'com.google.android.material:material:1.11.0'
+              implementation 'androidx.core:core-ktx:1.12.0'
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.FLASHLIGHT" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="https" />
+                  </intent>
+              </queries>
+
+              <application
+                  android:allowBackup="false"
+                  android:label="MyVoice"
+                  android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTop">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".ScreenCaptureService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/xml/accessibility_service_config.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:accessibilityEventTypes="typeAllMask"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:accessibilityFlags="flagDefault"
+              android:canRetrieveWindowContent="true"
+              android:canTakeScreenshot="true"
+              android:description="@string/accessibility_desc"
+              android:notificationTimeout="100" />
+          EOF
+
+          cat << 'EOF' > app/src/main/res/values/strings.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">MyVoice</string>
+              <string name="accessibility_desc">ভয়েস কমান্ডে স্ক্রিনশট নেওয়ার জন্য চালু করুন</string>
+          </resources>
+          EOF
+
+          cat << 'EOF' > app/src/main/res/layout/activity_main.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:orientation="vertical"
+              android:gravity="center"
+              android:padding="20dp">
+
+              <TextView
+                  android:id="@+id/tvStatus"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:text="PIN যাচাই হয়েছে"
+                  android:textSize="16sp"
+                  android:layout_marginBottom="8dp" />
+
+              <TextView
+                  android:id="@+id/tvResult"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:gravity="center"
+                  android:text="🎤 বাটনে চাপ দিয়ে বাংলা বা ইংরেজিতে বলুন"
+                  android:textSize="18sp"
+                  android:layout_marginBottom="20dp" />
+
+              <Button
+                  android:id="@+id/btnListen"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:text="🎤 কথা বলুন (ভয়েস কমান্ড)" />
+
+              <Button
+                  android:id="@+id/btnContinuous"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="8dp"
+                  android:text="🔁 সবসময় শুনতে থাকা: বন্ধ" />
+
+              <EditText
+                  android:id="@+id/etCommand"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="20dp"
+                  android:hint="অথবা এখানে কমান্ড লিখুন (যেমন: টর্চ অন করো)"
+                  android:inputType="text" />
+
+              <Button
+                  android:id="@+id/btnSend"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="8dp"
+                  android:text="কমান্ড পাঠান" />
+          </LinearLayout>
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/myvoice/assistant/ScreenCaptureService.kt
+          package com.myvoice.assistant
+
+          import android.accessibilityservice.AccessibilityService
+          import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
+          import android.graphics.Bitmap
+          import android.os.Build
+          import android.os.Environment
+          import android.view.Display
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Toast
+          import androidx.annotation.RequiresApi
+          import java.io.File
+          import java.io.FileOutputStream
+
+          class ScreenCaptureService : AccessibilityService() {
+
+              companion object {
+                  var instance: ScreenCaptureService? = null
+              }
+
+              override fun onServiceConnected() {
+                  instance = this
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+              override fun onInterrupt() {}
+
+              @RequiresApi(Build.VERSION_CODES.R)
+              fun capture() {
+                  takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor,
+                      object : TakeScreenshotCallback {
+                          override fun onSuccess(result: ScreenshotResult) {
+                              val bitmap = Bitmap.wrapHardwareBuffer(
+                                  result.hardwareBuffer, result.colorSpace
+                              )?.copy(Bitmap.Config.ARGB_8888, false)
+                              result.hardwareBuffer.close()
+                              bitmap?.let { save(it) }
+                          }
+
+                          override fun onFailure(errorCode: Int) {
+                              Toast.makeText(this@ScreenCaptureService,
+                                  "স্ক্রিনশট ব্যর্থ: $errorCode", Toast.LENGTH_SHORT).show()
+                          }
+                      })
+              }
+
+              private fun save(bmp: Bitmap) {
+                  val dir = File(getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Screenshots")
+                  dir.mkdirs()
+                  val file = File(dir, "shot_${System.currentTimeMillis()}.png")
+                  FileOutputStream(file).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                  Toast.makeText(this, "স্ক্রিনশট সেভ হয়েছে: ${file.name}",
+                      Toast.LENGTH_LONG).show()
+              }
+
+              override fun onDestroy() {
+                  instance = null
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/myvoice/assistant/CommandHandler.kt
+          package com.myvoice.assistant
+
+          import android.content.Context
+          import android.content.Intent
+          import android.database.Cursor
+          import android.hardware.camera2.CameraCharacteristics
+          import android.hardware.camera2.CameraManager
+          import android.media.AudioManager
+          import android.net.Uri
+          import android.os.BatteryManager
+          import android.os.Build
+          import android.provider.ContactsContract
+          import android.provider.MediaStore
+          import android.provider.Settings
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          class CommandHandler(private val context: Context) {
+
+              private val appAliases = mapOf(
+                  "youtube" to "com.google.android.youtube",
+                  "ইউটিউব" to "com.google.android.youtube",
+                  "whatsapp" to "com.whatsapp",
+                  "হোয়াটসঅ্যাপ" to "com.whatsapp",
+                  "facebook" to "com.facebook.katana",
+                  "ফেসবুক" to "com.facebook.katana",
+                  "messenger" to "com.facebook.orca",
+                  "মেসেঞ্জার" to "com.facebook.orca",
+                  "chrome" to "com.android.chrome",
+                  "ক্রোম" to "com.android.chrome",
+                  "camera" to "com.android.camera",
+                  "ক্যামেরা" to "com.android.camera",
+                  "settings" to "com.android.settings",
+                  "সেটিংস" to "com.android.settings",
+                  "gmail" to "com.google.android.gm",
+                  "জিমেইল" to "com.google.android.gm",
+                  "maps" to "com.google.android.apps.maps",
+                  "ম্যাপ" to "com.google.android.apps.maps",
+                  "play" to "com.android.vending",
+                  "প্লে স্টোর" to "com.android.vending",
+                  "phone" to "com.android.dialer",
+                  "ডায়ালার" to "com.android.dialer",
+                  "gallery" to "com.coloros.gallery3d",
+                  "গ্যালারি" to "com.coloros.gallery3d",
+                  "calculator" to "com.coloros.calculator",
+                  "ক্যালকুলেটর" to "com.coloros.calculator"
+              )
+
+              fun execute(command: String): String {
+                  val cmd = command.lowercase(Locale.getDefault()).trim()
+                  return when {
+                      cmd.contains("ভিডিও কল") || cmd.contains("video call") ||
+                          (cmd.contains("হোয়াটসঅ্যাপ") && cmd.contains("কল")) -> {
+                          videoCall(cmd)
+                      }
+                      cmd.contains("কল") || cmd.contains("call") || cmd.contains("ফোন কর") -> dial(cmd)
+                      cmd.contains("মেসেজ") || cmd.contains("message") || cmd.contains("sms") || cmd.contains("এসএমএস") -> sms(cmd)
+                      cmd.contains("ইমেইল") || cmd.contains("email") || cmd.contains("মেইল") || cmd.contains("mail") -> email(cmd)
+                      cmd.contains("নেভিগেশন") || cmd.contains("navigation") || cmd.contains("যেতে চাই") || cmd.contains("নিয়ে চলো") || cmd.contains("রাস্তা") -> navigation(cmd)
+                      cmd.contains("ভিডিও") || cmd.contains("video") || cmd.contains("ইউটিউব") || cmd.contains("youtube") || cmd.contains("গান") || cmd.contains("song") -> playVideo(cmd)
+                      cmd.contains("টর্চ") || cmd.contains("torch") || cmd.contains("ফ্ল্যাশ") || cmd.contains("flash") || cmd.contains("লাইট") || cmd.contains("light") -> torch(cmd)
+                      cmd.contains("স্ক্রিনশট") || cmd.contains("screenshot") -> screenshot()
+                      cmd.contains("ভলিউম") || cmd.contains("volume") || cmd.contains("মিউট") || cmd.contains("mute") -> volume(cmd)
+                      cmd.contains("ওয়াইফাই") || cmd.contains("wifi") || cmd.contains("ওয়াই-ফাই") -> wifi()
+                      cmd.contains("ব্লুটুথ") || cmd.contains("bluetooth") -> bluetooth()
+                      cmd.contains("ড্রাইভ") || cmd.contains("drive") -> driveSearch(cmd)
+                      cmd.contains("ফাইল") || cmd.contains("file") || cmd.contains("খুঁজ") || cmd.contains("search") -> searchFile(cmd)
+                      cmd.contains("সময়") || cmd.contains("time") -> timeNow()
+                      cmd.contains("তারিখ") || cmd.contains("date") -> dateNow()
+                      cmd.contains("ব্যাটারি") || cmd.contains("battery") -> batteryStatus()
+                      cmd.contains("ওপেন") || cmd.contains("open") || cmd.contains("খোলো") || cmd.contains("চালু") -> openApp(cmd)
+                      else -> "কমান্ডটি বুঝতে পারিনি: $command"
+                  }
+              }
+
+              private fun resolveContact(name: String): String? {
+                  val uri = Uri.withAppendedPath(
+                      ContactsContract.CommonDataKinds.Phone.CONTENT_FILTER_URI,
+                      Uri.encode(name)
+                  )
+                  var cursor: Cursor? = null
+                  return try {
+                      cursor = context.contentResolver.query(
+                          uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null
+                      )
+                      if (cursor != null && cursor.moveToFirst()) {
+                          cursor.getString(0)?.replace(" ", "")
+                      } else null
+                  } catch (e: Exception) {
+                      null
+                  } finally {
+                      cursor?.close()
+                  }
+              }
+
+              private fun extractPhoneOrContact(cmd: String, keywords: List<String>): Pair<String?, String> {
+                  var rest = cmd
+                  for (k in keywords) rest = rest.replace(k, " ")
+                  val digits = rest.replace(Regex("[^0-9+]"), "")
+                  if (digits.length >= 5) return Pair(digits, rest.replace(Regex("[0-9+]"), " ").trim())
+                  val name = rest.replace(Regex("(করো|কর|দাও|আমাকে|কে|to|please|প্লিজ)"), " ")
+                      .trim().split(Regex("\\s+")).joinToString(" ")
+                  val resolved = if (name.isNotEmpty()) resolveContact(name) else null
+                  return Pair(resolved, name)
+              }
+
+              private fun dial(cmd: String): String {
+                  val (number, name) = extractPhoneOrContact(cmd, listOf("কল", "call", "ফোন", "করো", "কর", "দাও"))
+                  val target = number ?: return "নম্বর বা কন্টাক্ট পাওয়া যায়নি"
+                  context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$target")))
+                  return "কল খোলা হচ্ছে: ${name.ifEmpty { target }}"
+              }
+
+              private fun videoCall(cmd: String): String {
+                  val (number, name) = extractPhoneOrContact(cmd, listOf("ভিডিও", "video", "কল", "call", "হোয়াটসঅ্যাপ", "whatsapp", "করো", "দাও"))
+                  val pkg = "com.whatsapp"
+                  if (number != null) {
+                      val clean = if (number.startsWith("0")) "88${number.drop(1)}" else number
+                      val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$clean"))
+                      intent.setPackage(pkg)
+                      return try {
+                          context.startActivity(intent)
+                          "হোয়াটসঅ্যাপ চ্যাট খোলা হচ্ছে: ${name.ifEmpty { clean }}"
+                      } catch (e: Exception) {
+                          "হোয়াটসঅ্যাপ ইনস্টল নেই"
+                      }
+                  }
+                  openApp("whatsapp")
+                  return "হোয়াটসঅ্যাপ খোলা হলো"
+              }
+
+              private fun sms(cmd: String): String {
+                  val clean = cmd.replace("মেসেজ", " ").replace("message", " ")
+                      .replace("sms", " ").replace("এসএমএস", " ")
+                  val (number, name) = extractPhoneOrContact(clean.substringBefore("বল"), listOf("পাঠাও", "send", "করো", "দাও"))
+                  val target = number ?: return "কাকে মেসেজ পাঠাবে তা পাইনি"
+                  val body = if (clean.contains("বল")) clean.substringAfter("বল").trim() else ""
+                  val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$target")).apply {
+                      putExtra("sms_body", body)
+                  }
+                  context.startActivity(intent)
+                  return "${name.ifEmpty { target }} কে মেসেজ খোলা হলো"
+              }
+
+              private fun email(cmd: String): String {
+                  val addr = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+                      .find(cmd)?.value ?: ""
+                  val intent = Intent(Intent.ACTION_SENDTO).apply {
+                      data = Uri.parse("mailto:$addr")
+                      putExtra(Intent.EXTRA_SUBJECT, "Voice Command")
+                      putExtra(Intent.EXTRA_TEXT, cmd)
+                  }
+                  context.startActivity(intent)
+                  return "ইমেইল অ্যাপ খোলা হলো"
+              }
+
+              private fun navigation(cmd: String): String {
+                  val dest = cmd
+                      .replace("নেভিগেশন", " ")
+                      .replace("navigation", " ")
+                      .replace("যেতে চাই", " ")
+                      .replace("নিয়ে চলো", " ")
+                      .replace("রাস্তা", " ")
+                      .replace("চালু করো", " ")
+                      .replace("করো", " ")
+                      .replace("দাও", " ")
+                      .trim()
+                  if (dest.isEmpty()) return "কোথায় যাবে তা বলুন"
+                  val uri = Uri.parse("google.navigation:q=${Uri.encode(dest)}")
+                  val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                      setPackage("com.google.android.apps.maps")
+                  }
+                  return try {
+                      context.startActivity(intent)
+                      "নেভিগেশন চালু হচ্ছে: $dest"
+                  } catch (e: Exception) {
+                      context.startActivity(Intent(Intent.ACTION_VIEW,
+                          Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${Uri.encode(dest)}")))
+                      "ম্যাপে খোলা হচ্ছে: $dest"
+                  }
+              }
+
+              private fun playVideo(cmd: String): String {
+                  val q = cmd
+                      .replace("ভিডিও", " ")
+                      .replace("video", " ")
+                      .replace("ইউটিউব", " ")
+                      .replace("youtube", " ")
+                      .replace("গান", " ")
+                      .replace("song", " ")
+                      .replace("চালাও", " ")
+                      .replace("play", " ")
+                      .replace("করো", " ")
+                      .trim()
+                  if (q.isEmpty()) return "কোন ভিডিও চালাবে তা বলুন"
+                  val yt = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:${Uri.encode(q)}"))
+                  yt.setPackage("com.google.android.youtube")
+                  return try {
+                      context.startActivity(yt)
+                      "ইউটিউবে চালানো হচ্ছে: $q"
+                  } catch (e: Exception) {
+                      context.startActivity(Intent(Intent.ACTION_VIEW,
+                          Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q)}")))
+                      "ইউটিউবে সার্চ করা হচ্ছে: $q"
+                  }
+              }
+
+              private fun torch(cmd: String): String {
+                  val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                  val id = cm.cameraIdList.firstOrNull {
+                      cm.getCameraCharacteristics(it)
+                          .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                  } ?: return "এই ফোনে টর্চ নেই"
+                  val on = cmd.contains("অন") || cmd.contains("on") || cmd.contains("জ্বাল") || cmd.contains("চালু")
+                  cm.setTorchMode(id, on)
+                  return if (on) "টর্চ অন করা হলো" else "টর্চ অফ করা হলো"
+              }
+
+              private fun screenshot(): String {
+                  val svc = ScreenCaptureService.instance
+                  if (svc == null) {
+                      return "আগে Settings > Accessibility থেকে MyVoice চালু করুন"
+                  }
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      svc.capture()
+                      return "স্ক্রিনশট নেওয়া হচ্ছে..."
+                  } else {
+                      return "স্ক্রিনশটের জন্য Android 11+ দরকার"
+                  }
+              }
+
+              private fun volume(cmd: String): String {
+                  val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                  if (cmd.contains("মিউট") || cmd.contains("mute")) {
+                      am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+                      return "মিউট করা হলো"
+                  }
+                  val dir = if (cmd.contains("বাড়") || cmd.contains("up") || cmd.contains("বেশি") || cmd.contains("increase"))
+                      AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
+                  am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0)
+                  return if (dir == AudioManager.ADJUST_RAISE) "ভলিউম বাড়ানো হলো" else "ভলিউম কমানো হলো"
+              }
+
+              private fun wifi(): String {
+                  return try {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          context.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                      } else {
+                          context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                      }
+                      "ওয়াইফাই প্যানেল খোলা হলো (Android নিয়মে সরাসরি অফ করা যায় না)"
+                  } catch (e: Exception) {
+                      context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                      "ওয়াইফাই সেটিংস খোলা হলো"
+                  }
+              }
+
+              private fun bluetooth(): String {
+                  return try {
+                      context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                      "ব্লুটুথ সেটিংস খোলা হলো"
+                  } catch (e: Exception) {
+                      "ব্লুটুথ সেটিংস খোলা যায়নি"
+                  }
+              }
+
+              private fun driveSearch(cmd: String): String {
+                  val q = cmd.replace("ড্রাইভ", " ").replace("drive", " ")
+                      .replace("ফাইল", " ").replace("খুঁজ", " ").replace("search", " ").trim()
+                  val url = "https://drive.google.com/drive/search?q=${Uri.encode(q)}"
+                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                  return "ড্রাইভে খোঁজা হচ্ছে: $q"
+              }
+
+              private fun searchFile(cmd: String): String {
+                  val q = cmd.replace("ফাইল", " ").replace("file", " ")
+                      .replace("খুঁজ", " ").replace("search", " ").trim()
+                  if (q.isEmpty()) return "ফাইলের নাম বলুন"
+                  val uri = MediaStore.Files.getContentUri("external")
+                  val cols = arrayOf(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                  val sel = "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
+                  val args = arrayOf("%$q%")
+                  val found = mutableListOf<String>()
+                  context.contentResolver.query(uri, cols, sel, args, null)?.use { c ->
+                      while (c.moveToNext() && found.size < 5) {
+                          found.add(c.getString(0))
+                      }
+                  }
+                  return if (found.isEmpty()) "'$q' নামের ফাইল পাওয়া যায়নি"
+                  else "পাওয়া গেছে: ${found.joinToString()}"
+              }
+
+              private fun openApp(cmd: String): String {
+                  var name = cmd
+                      .replace("ওপেন", " ")
+                      .replace("open", " ")
+                      .replace("খোলো", " ")
+                      .replace("চালু", " ")
+                      .replace("করো", " ")
+                      .replace("অ্যাপ", " ")
+                      .replace("app", " ")
+                      .trim()
+
+                  for ((alias, pkg) in appAliases) {
+                      if (cmd.contains(alias)) {
+                          name = alias
+                          val launch = context.packageManager.getLaunchIntentForPackage(pkg)
+                          if (launch != null) {
+                              context.startActivity(launch)
+                              return "$alias খোলা হলো"
+                          }
+                      }
+                  }
+
+                  if (name.isEmpty()) return "কোন অ্যাপ খুলবে তা বলুন"
+                  val pm = context.packageManager
+                  val apps = pm.getInstalledApplications(0)
+                  val target = apps.firstOrNull {
+                      pm.getApplicationLabel(it).toString().lowercase().contains(name.lowercase())
+                  }
+                  if (target != null) {
+                      val launch = pm.getLaunchIntentForPackage(target.packageName)
+                      if (launch != null) {
+                          context.startActivity(launch)
+                          return "${pm.getApplicationLabel(target)} খোলা হলো"
+                      }
+                  }
+                  return "'$name' নামের অ্যাপ পাওয়া যায়নি"
+              }
+
+              private fun timeNow(): String {
+                  val sdf = SimpleDateFormat("hh:mm a", Locale.getDefault())
+                  return "এখন সময় ${sdf.format(Date())}"
+              }
+
+              private fun dateNow(): String {
+                  val sdf = SimpleDateFormat("dd MMMM yyyy, EEEE", Locale("bn", "BD"))
+                  return "আজ ${sdf.format(Date())}"
+              }
+
+              private fun batteryStatus(): String {
+                  val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                  val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                  return "ব্যাটারি আছে $level%"
+              }
+          }
+          EOF
+
+          cat << 'EOF' > app/src/main/java/com/myvoice/assistant/MainActivity.kt
+          package com.myvoice.assistant
+
+          import android.Manifest
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.text.InputType
+          import android.widget.Button
+          import android.widget.EditText
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AlertDialog
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.app.ActivityCompat
+          import androidx.core.content.ContextCompat
+          import java.util.Locale
+
+          class MainActivity : AppCompatActivity() {
+
+              private val SECRET_PIN = "1234"
+              private lateinit var speechRecognizer: SpeechRecognizer
+              private lateinit var tvResult: TextView
+              private lateinit var tvStatus: TextView
+              private lateinit var handler: CommandHandler
+              private lateinit var tts: TextToSpeech
+              private var isListening = false
+              private var continuousMode = false
+              private var useEnglishFallback = false
+
+              private val mainHandler = Handler(Looper.getMainLooper())
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+
+                  tvResult = findViewById(R.id.tvResult)
+                  tvStatus = findViewById(R.id.tvStatus)
+                  val btnListen = findViewById<Button>(R.id.btnListen)
+                  val btnContinuous = findViewById<Button>(R.id.btnContinuous)
+                  val etCommand = findViewById<EditText>(R.id.etCommand)
+                  val btnSend = findViewById<Button>(R.id.btnSend)
+
+                  handler = CommandHandler(this)
+
+                  tts = TextToSpeech(this) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          val bn = Locale("bn", "BD")
+                          if (tts.isLanguageAvailable(bn) >= TextToSpeech.LANG_AVAILABLE) {
+                              tts.language = bn
+                          }
+                      }
+                  }
+
+                  requestPermissions()
+
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                  speechRecognizer.setRecognitionListener(object : RecognitionListener {
+                      override fun onReadyForSpeech(params: Bundle?) {
+                          tvStatus.text = "🎤 শুনছি..."
+                      }
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(rmsdB: Float) {}
+                      override fun onBufferReceived(buffer: ByteArray?) {}
+                      override fun onEndOfSpeech() {
+                          tvStatus.text = "প্রসেস হচ্ছে..."
+                      }
+                      override fun onError(error: Int) {
+                          isListening = false
+                          if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                              error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                              error == SpeechRecognizer.ERROR_NO_MATCH) {
+                              useEnglishFallback = true
+                          }
+                          tvStatus.text = "ত্রুটি ($error) - আবার চেষ্টা করুন"
+                          if (continuousMode) {
+                              mainHandler.postDelayed({ startListening() }, 1500)
+                          }
+                      }
+                      override fun onResults(results: Bundle?) {
+                          isListening = false
+                          val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                              ?.firstOrNull() ?: ""
+                          tvResult.text = "আপনি বলেছেন: $text"
+                          if (text.isNotEmpty()) {
+                              processCommand(text)
+                          }
+                          if (continuousMode) {
+                              mainHandler.postDelayed({ startListening() }, 1200)
+                          }
+                      }
+                      override fun onPartialResults(partialResults: Bundle?) {}
+                      override fun onEvent(eventType: Int, params: Bundle?) {}
+                  })
+
+                  btnListen.setOnClickListener {
+                      continuousMode = false
+                      btnContinuous.text = "🔁 সবসময় শুনতে থাকা: বন্ধ"
+                      startListening()
+                  }
+
+                  btnContinuous.setOnClickListener {
+                      continuousMode = !continuousMode
+                      btnContinuous.text = if (continuousMode)
+                          "🔁 সবসময় শুনতে থাকা: চালু" else "🔁 সবসময় শুনতে থাকা: বন্ধ"
+                      if (continuousMode) startListening()
+                      else speechRecognizer.stopListening()
+                  }
+
+                  btnSend.setOnClickListener {
+                      val text = etCommand.text.toString().trim()
+                      if (text.isNotEmpty()) {
+                          tvResult.text = "টাইপ করা কমান্ড: $text"
+                          processCommand(text)
+                          etCommand.text.clear()
+                      }
+                  }
+
+                  showPinLock()
+              }
+
+              private fun showPinLock() {
+                  val input = EditText(this).apply {
+                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                      hint = "গোপন PIN দিন"
+                  }
+                  val dialog = AlertDialog.Builder(this)
+                      .setTitle("🔒 ব্যক্তিগত ভয়েস অ্যাপ")
+                      .setMessage("শুধু আপনি ব্যবহারের জন্য PIN দিন")
+                      .setView(input)
+                      .setCancelable(false)
+                      .setPositiveButton("প্রবেশ", null)
+                      .create()
+
+                  dialog.setOnShowListener {
+                      dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                          if (input.text.toString() == SECRET_PIN) {
+                              dialog.dismiss()
+                          } else {
+                              Toast.makeText(this, "ভুল PIN!", Toast.LENGTH_SHORT).show()
+                              input.text.clear()
+                          }
+                      }
+                  }
+                  dialog.show()
+              }
+
+              private fun processCommand(command: String) {
+                  val reply = handler.execute(command)
+                  tvResult.text = "👉 $reply"
+                  tts.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "cmd")
+              }
+
+              private fun startListening() {
+                  if (isListening) return
+                  if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                      != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions()
+                      return
+                  }
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      Toast.makeText(this, "ফোনে Google Speech Recognition নেই। টেক্সট লিখে কমান্ড দিন।", Toast.LENGTH_LONG).show()
+                      return
+                  }
+                  isListening = true
+                  val lang = if (useEnglishFallback) "en-US" else "bn-BD"
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+                      putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                      putExtra(RecognizerIntent.EXTRA_PROMPT, "বলুন...")
+                  }
+                  speechRecognizer.startListening(intent)
+              }
+
+              private fun requestPermissions() {
+                  val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      perms.add(Manifest.permission.READ_MEDIA_IMAGES)
+                      perms.add(Manifest.permission.READ_MEDIA_VIDEO)
+                      perms.add(Manifest.permission.READ_MEDIA_AUDIO)
+                  } else {
+                      perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+                  }
+                  ActivityCompat.requestPermissions(this, perms.toTypedArray(), 100)
+              }
+
+              override fun onDestroy() {
+                  mainHandler.removeCallbacksAndMessages(null)
+                  speechRecognizer.destroy()
+                  tts.shutdown()
+                  super.onDestroy()
+              }
+          }
+          EOF
+
+      - name: Build Debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-app-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
