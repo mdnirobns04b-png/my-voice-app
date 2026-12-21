@@ -84,8 +84,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 2
-                  versionName "2.0"
+                  versionCode 3
+                  versionName "3.0"
               }
               buildTypes {
                   release {
@@ -117,6 +117,8 @@ jobs:
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="android.permission.READ_CONTACTS" />
               <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.READ_CALL_LOG" />
+              <uses-permission android:name="android.permission.READ_PHONE_STATE" />
               <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
               <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
               <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
@@ -184,6 +186,7 @@ jobs:
               android:accessibilityFlags="flagDefault"
               android:canRetrieveWindowContent="true"
               android:canTakeScreenshot="true"
+              android:canPerformGestures="true"
               android:description="@string/accessibility_desc"
               android:notificationTimeout="100" />
           EOF
@@ -192,7 +195,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MyVoice</string>
-              <string name="accessibility_desc">ভয়েস কমান্ডে স্ক্রিনশট নেওয়ার জন্য চালু করুন</string>
+              <string name="accessibility_desc">ভয়েস কমান্ডে স্ক্রিনশট, স্ক্রল ও নেভিগেশনের জন্য চালু করুন</string>
           </resources>
           EOF
 
@@ -244,7 +247,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:layout_marginTop="8dp"
-                      android:text="♿ Accessibility সেটিংস (স্ক্রিনশট)" />
+                      android:text="♿ Accessibility সেটিংস (স্ক্রিনশট/স্ক্রল)" />
 
                   <Button
                       android:id="@+id/btnListen"
@@ -276,7 +279,9 @@ jobs:
 
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
+          import android.accessibilityservice.GestureDescription
           import android.graphics.Bitmap
+          import android.graphics.Path
           import android.os.Build
           import android.os.Environment
           import android.view.Display
@@ -298,6 +303,39 @@ jobs:
 
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
               override fun onInterrupt() {}
+
+              fun performGlobal(action: Int) {
+                  performGlobalAction(action)
+              }
+
+              fun scroll(direction: String) {
+                  val metrics = resources.displayMetrics
+                  val w = metrics.widthPixels.toFloat()
+                  val h = metrics.heightPixels.toFloat()
+
+                  // "down"/"next" -> swipe finger up (see lower content)
+                  // "up"/"prev" -> swipe finger down (see upper content)
+                  val startY: Float
+                  val endY: Float
+                  if (direction == "down") {
+                      startY = h * 0.75f
+                      endY = h * 0.25f
+                  } else {
+                      startY = h * 0.25f
+                      endY = h * 0.75f
+                  }
+
+                  val path = Path().apply {
+                      moveTo(w / 2f, startY)
+                      lineTo(w / 2f, endY)
+                  }
+
+                  val gesture = GestureDescription.Builder()
+                      .addStroke(GestureDescription.StrokeDescription(path, 0, 350))
+                      .build()
+
+                  dispatchGesture(gesture, null, null)
+              }
 
               @RequiresApi(Build.VERSION_CODES.R)
               fun capture() {
@@ -337,6 +375,7 @@ jobs:
           cat << 'EOF' > app/src/main/java/com/myvoice/assistant/CommandHandler.kt
           package com.myvoice.assistant
 
+          import android.accessibilityservice.AccessibilityService
           import android.content.Context
           import android.content.Intent
           import android.database.Cursor
@@ -346,6 +385,7 @@ jobs:
           import android.net.Uri
           import android.os.BatteryManager
           import android.os.Build
+          import android.provider.CallLog
           import android.provider.ContactsContract
           import android.provider.MediaStore
           import android.provider.Settings
@@ -392,27 +432,133 @@ jobs:
               fun execute(command: String): String {
                   val cmd = command.lowercase(Locale.getDefault()).trim()
                   return when {
-                      cmd.contains("ভিডিও কল") || cmd.contains("video call") ||
-                          (cmd.contains("হোয়াটসঅ্যাপ") && cmd.contains("কল")) -> {
-                          videoCall(cmd)
+                      // ১. কে কল দিয়েছে / মিসড কল (ডায়ালের আগে চেক করতে হবে)
+                      cmd.contains("কে কল") || cmd.contains("কল দিয়েছে") ||
+                          cmd.contains("মিসড কল") || cmd.contains("who called") ||
+                          cmd.contains("last call") || cmd.contains("কল দিয়েছিল") -> lastCallInfo(cmd)
+
+                      // ২. সিস্টেম নেভিগেশন ও স্ক্রল
+                      cmd.contains("হোম স্ক্রিন") || cmd.contains("হোমে যাও") ||
+                          cmd == "হোম" || cmd.contains("home screen") || cmd == "home" -> {
+                          globalAction(AccessibilityService.GLOBAL_ACTION_HOME, "হোম স্ক্রিনে যাওয়া হলো")
                       }
+                      cmd.contains("পেছনে যাও") || cmd.contains("ফিরে যাও") ||
+                          cmd.contains("ব্যাক") || cmd == "back" -> {
+                          globalAction(AccessibilityService.GLOBAL_ACTION_BACK, "পেছনে যাওয়া হলো")
+                      }
+                      cmd.contains("সাম্প্রতিক") || cmd.contains("রিসেন্ট") || cmd.contains("recents") -> {
+                          globalAction(AccessibilityService.GLOBAL_ACTION_RECENTS, "সাম্প্রতিক অ্যাপ খোলা হলো")
+                      }
+                      cmd.contains("নোটিফিকেশন") || cmd.contains("notification") -> {
+                          globalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS, "নোটিফিকেশন প্যানেল খোলা হলো")
+                      }
+                      cmd.contains("কুইক সেটিংস") || cmd.contains("কন্ট্রোল প্যানেল") ||
+                          cmd.contains("quick settings") -> {
+                          globalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS, "কুইক সেটিংস প্যানেল খোলা হলো")
+                      }
+                      cmd.contains("স্ক্রল") || cmd.contains("scroll") ||
+                          cmd.contains("টানো") || cmd.contains("swipe") -> scrollCmd(cmd)
+
+                      // ৩. কল লগ / ভিডিও কল / কল
+                      cmd.contains("ভিডিও কল") || cmd.contains("video call") ||
+                          (cmd.contains("হোয়াটসঅ্যাপ") && cmd.contains("কল")) -> videoCall(cmd)
                       cmd.contains("কল") || cmd.contains("call") || cmd.contains("ফোন কর") -> dial(cmd)
+
+                      // ৪. মেসেজ ও ইমেইল
                       cmd.contains("মেসেজ") || cmd.contains("message") || cmd.contains("sms") || cmd.contains("এসএমএস") -> sms(cmd)
                       cmd.contains("ইমেইল") || cmd.contains("email") || cmd.contains("মেইল") || cmd.contains("mail") -> email(cmd)
-                      cmd.contains("নেভিগেশন") || cmd.contains("navigation") || cmd.contains("যেতে চাই") || cmd.contains("নিয়ে চলো") || cmd.contains("রাস্তা") -> navigation(cmd)
-                      cmd.contains("ভিডিও") || cmd.contains("video") || cmd.contains("ইউটিউব") || cmd.contains("youtube") || cmd.contains("গান") || cmd.contains("song") -> playVideo(cmd)
+
+                      // ৫. ম্যাপ নেভিগেশন
+                      cmd.contains("নেভিগেশন") || cmd.contains("navigation") ||
+                          cmd.contains("যেতে চাই") || cmd.contains("নিয়ে চলো") || cmd.contains("রাস্তা") -> navigation(cmd)
+
+                      // ৬. টর্চ, স্ক্রিনশট, ভলিউম
                       cmd.contains("টর্চ") || cmd.contains("torch") || cmd.contains("ফ্ল্যাশ") || cmd.contains("flash") || cmd.contains("লাইট") || cmd.contains("light") -> torch(cmd)
                       cmd.contains("স্ক্রিনশট") || cmd.contains("screenshot") -> screenshot()
                       cmd.contains("ভলিউম") || cmd.contains("volume") || cmd.contains("মিউট") || cmd.contains("mute") -> volume(cmd)
+
+                      // ৭. সময়, তারিখ, ব্যাটারি
+                      cmd.contains("সময়") || cmd.contains("time") || cmd.contains("কটা") -> timeNow()
+                      cmd.contains("তারিখ") || cmd.contains("date") -> dateNow()
+                      cmd.contains("চার্জ") || cmd.contains("ব্যাটারি") || cmd.contains("battery") -> batteryStatus()
+
+                      // ৮. অ্যাপ ওপেন (ইউটিউব ওপেন করো হলে সরাসরি অ্যাপ ওপেন)
+                      cmd.contains("ওপেন") || cmd.contains("open") || cmd.contains("খোলো") -> openApp(cmd)
+
+                      // ৯. ভিডিও/গান চালানো (ইউটিউব অ্যাপেই খুলবে)
+                      cmd.contains("ভিডিও") || cmd.contains("video") || cmd.contains("ইউটিউব") ||
+                          cmd.contains("youtube") || cmd.contains("গান") || cmd.contains("song") -> playVideo(cmd)
+
+                      // ১০. ওয়াইফাই, ব্লুটুথ, ফাইল, ড্রাইভ
                       cmd.contains("ওয়াইফাই") || cmd.contains("wifi") || cmd.contains("ওয়াই-ফাই") -> wifi()
                       cmd.contains("ব্লুটুথ") || cmd.contains("bluetooth") -> bluetooth()
                       cmd.contains("ড্রাইভ") || cmd.contains("drive") -> driveSearch(cmd)
                       cmd.contains("ফাইল") || cmd.contains("file") || cmd.contains("খুঁজ") || cmd.contains("search") -> searchFile(cmd)
-                      cmd.contains("সময়") || cmd.contains("time") -> timeNow()
-                      cmd.contains("তারিখ") || cmd.contains("date") -> dateNow()
-                      cmd.contains("ব্যাটারি") || cmd.contains("battery") -> batteryStatus()
-                      cmd.contains("ওপেন") || cmd.contains("open") || cmd.contains("খোলো") || cmd.contains("চালু") -> openApp(cmd)
+
                       else -> "কমান্ডটি বুঝতে পারিনি: $command"
+                  }
+              }
+
+              private fun globalAction(action: Int, msg: String): String {
+                  val svc = ScreenCaptureService.instance
+                      ?: return "আগে Settings > Accessibility থেকে MyVoice চালু করুন"
+                  svc.performGlobal(action)
+                  return msg
+              }
+
+              private fun scrollCmd(cmd: String): String {
+                  val svc = ScreenCaptureService.instance
+                      ?: return "আগে Settings > Accessibility থেকে MyVoice চালু করুন"
+                  val isSwipe = cmd.contains("টানো") || cmd.contains("swipe")
+                  val isUpWord = cmd.contains("উপরে") || cmd.contains("up") || cmd.contains("উপরের")
+                  val isDownWord = cmd.contains("নিচে") || cmd.contains("down") || cmd.contains("নিচের")
+
+                  // swipe up = finger up (scroll down / next), swipe down = finger down (scroll up / prev)
+                  val dir = if (isSwipe) {
+                      if (isUpWord) "down" else "up"
+                  } else {
+                      if (isUpWord) "up" else if (isDownWord) "down" else "down"
+                  }
+                  svc.scroll(dir)
+                  return if (dir == "down") "নিচের দিকে স্ক্রল করা হচ্ছে" else "উপরের দিকে স্ক্রল করা হচ্ছে"
+              }
+
+              private fun lastCallInfo(cmd: String): String {
+                  val uri = CallLog.Calls.CONTENT_URI
+                  val projection = arrayOf(
+                      CallLog.Calls.CACHED_NAME,
+                      CallLog.Calls.NUMBER,
+                      CallLog.Calls.TYPE
+                  )
+                  val missedOnly = cmd.contains("মিসড") || cmd.contains("missed") ||
+                      cmd.contains("কে কল") || cmd.contains("who called")
+                  val sel = if (missedOnly) "${CallLog.Calls.TYPE} = ${CallLog.Calls.MISSED_TYPE}" else null
+                  var cursor: Cursor? = null
+                  return try {
+                      cursor = context.contentResolver.query(
+                          uri, projection, sel, null, "${CallLog.Calls.DATE} DESC"
+                      )
+                      if (cursor != null && cursor.moveToFirst()) {
+                          val name = cursor.getString(0)
+                          val number = cursor.getString(1)
+                          val type = cursor.getInt(2)
+                          val who = if (!name.isNullOrEmpty()) name else (number ?: "অজানা নম্বর")
+                          val typeText = when (type) {
+                              CallLog.Calls.MISSED_TYPE -> "মিসড কল"
+                              CallLog.Calls.INCOMING_TYPE -> "ইনকামিং কল"
+                              CallLog.Calls.OUTGOING_TYPE -> "আউটগোয়িং কল"
+                              else -> "কল"
+                          }
+                          "শেষ কল: $who ($typeText)"
+                      } else {
+                          "কোনো মিসড বা সাম্প্রতিক কল পাওয়া যায়নি"
+                      }
+                  } catch (e: SecurityException) {
+                      "কল লগ দেখার অনুমতি (READ_CALL_LOG) দিন"
+                  } catch (e: Exception) {
+                      "কল তথ্য পাওয়া যায়নি"
+                  } finally {
+                      cursor?.close()
                   }
               }
 
@@ -527,24 +673,36 @@ jobs:
                   val q = cmd
                       .replace("ভিডিও", " ")
                       .replace("video", " ")
+                      .replace("ইউটিউবে", " ")
                       .replace("ইউটিউব", " ")
                       .replace("youtube", " ")
                       .replace("গান", " ")
                       .replace("song", " ")
                       .replace("চালাও", " ")
+                      .replace("শোনাও", " ")
+                      .replace("দেখাও", " ")
                       .replace("play", " ")
                       .replace("করো", " ")
+                      .replace("ওপেন", " ")
+                      .replace("open", " ")
+                      .replace("খোলো", " ")
                       .trim()
-                  if (q.isEmpty()) return "কোন ভিডিও চালাবে তা বলুন"
-                  val yt = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:${Uri.encode(q)}"))
-                  yt.setPackage("com.google.android.youtube")
+                  if (q.isEmpty() || q == "কর" || q == "দাও") return openApp("youtube")
+
+                  val searchUri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q)}")
+                  val ytIntent = Intent(Intent.ACTION_VIEW, searchUri).apply {
+                      setPackage("com.google.android.youtube")
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  }
                   return try {
-                      launch(yt)
-                      "ইউটিউবে চালানো হচ্ছে: $q"
+                      context.startActivity(ytIntent)
+                      "ইউটিউব অ্যাপে '$q' চালানো হচ্ছে"
                   } catch (e: Exception) {
-                      launch(Intent(Intent.ACTION_VIEW,
-                          Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q)}")))
-                      "ইউটিউবে সার্চ করা হচ্ছে: $q"
+                      val webIntent = Intent(Intent.ACTION_VIEW, searchUri).apply {
+                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                      }
+                      context.startActivity(webIntent)
+                      "ব্রাউজারে ইউটিউবে '$q' খোলা হচ্ছে"
                   }
               }
 
@@ -591,7 +749,7 @@ jobs:
                       } else {
                           launch(Intent(Settings.ACTION_WIFI_SETTINGS))
                       }
-                      "ওয়াইফাই প্যানেল খোলা হলো (Android নিয়মে সরাসরি অফ করা যায় না)"
+                      "ওয়াইফাই প্যানেল খোলা হলো"
                   } catch (e: Exception) {
                       launch(Intent(Settings.ACTION_WIFI_SETTINGS))
                       "ওয়াইফাই সেটিংস খোলা হলো"
@@ -684,7 +842,7 @@ jobs:
               private fun batteryStatus(): String {
                   val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
                   val level = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-                  return "ব্যাটারি আছে $level%"
+                  return "ব্যাটারিতে চার্জ আছে $level পারসেন্ট"
               }
           }
           EOF
@@ -736,7 +894,7 @@ jobs:
                   tts = TextToSpeech(this) { status ->
                       if (status == TextToSpeech.SUCCESS) {
                           val bn = Locale("bn", "BD")
-                          if (tts?.isLanguageAvailable(bn) ?: 0 >= TextToSpeech.LANG_AVAILABLE) {
+                          if ((tts?.isLanguageAvailable(bn) ?: 0) >= TextToSpeech.LANG_AVAILABLE) {
                               tts?.language = bn
                           }
                       }
@@ -1080,7 +1238,8 @@ jobs:
               private fun requestPermissions() {
                   val perms = mutableListOf(
                       Manifest.permission.RECORD_AUDIO,
-                      Manifest.permission.READ_CONTACTS
+                      Manifest.permission.READ_CONTACTS,
+                      Manifest.permission.READ_CALL_LOG
                   )
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                       perms.add(Manifest.permission.POST_NOTIFICATIONS)
