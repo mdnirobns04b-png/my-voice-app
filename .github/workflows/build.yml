@@ -84,8 +84,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 5
-                  versionName "4.1"
+                  versionCode 6
+                  versionName "4.2"
               }
               buildTypes {
                   release {
@@ -163,8 +163,6 @@ jobs:
                   <activity
                       android:name=".WakeUpActivity"
                       android:exported="false"
-                      android:showWhenLocked="true"
-                      android:turnScreenOn="true"
                       android:excludeFromRecents="true"
                       android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
@@ -321,11 +319,13 @@ jobs:
               override fun onInterrupt() {}
 
               fun performGlobal(action: Int) {
-                  mainHandler.post { performGlobalAction(action) }
+                  mainHandler.post(Runnable {
+                      performGlobalAction(action)
+                  })
               }
 
               fun scroll(direction: String) {
-                  mainHandler.post {
+                  mainHandler.post(Runnable {
                       val metrics = resources.displayMetrics
                       val w = metrics.widthPixels.toFloat()
                       val h = metrics.heightPixels.toFloat()
@@ -340,40 +340,42 @@ jobs:
                           endY = h * 0.78f
                       }
 
-                      val path = Path().apply {
-                          moveTo(w / 2f, startY)
-                          lineTo(w / 2f, endY)
-                      }
+                      val path = Path()
+                      path.moveTo(w / 2f, startY)
+                      path.lineTo(w / 2f, endY)
 
                       val gesture = GestureDescription.Builder()
                           .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
                           .build()
 
                       dispatchGesture(gesture, null, null)
-                  }
+                  })
               }
 
               fun typeText(text: String): Boolean {
-                  mainHandler.post {
-                      val root = rootInActiveWindow ?: return@post
-                      var node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-                      if (node == null) node = findEditableNode(root)
-                      if (node != null) {
-                          val args = Bundle().apply {
-                              putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                  mainHandler.post(Runnable {
+                      val root = rootInActiveWindow
+                      if (root != null) {
+                          var node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                          if (node == null) node = findEditableNode(root)
+                          if (node != null) {
+                              val args = Bundle()
+                              args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                              node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                           }
-                          node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
                       }
-                  }
+                  })
                   return true
               }
 
               private fun findEditableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
                   if (root.isEditable) return root
                   for (i in 0 until root.childCount) {
-                      val child = root.getChild(i) ?: continue
-                      val found = findEditableNode(child)
-                      if (found != null) return found
+                      val child = root.getChild(i)
+                      if (child != null) {
+                          val found = findEditableNode(child)
+                          if (found != null) return found
+                      }
                   }
                   return null
               }
@@ -387,7 +389,7 @@ jobs:
                                   result.hardwareBuffer, result.colorSpace
                               )?.copy(Bitmap.Config.ARGB_8888, false)
                               result.hardwareBuffer.close()
-                              bitmap?.let { save(it) }
+                              if (bitmap != null) save(bitmap)
                           }
 
                           override fun onFailure(errorCode: Int) {
@@ -489,20 +491,17 @@ jobs:
               fun execute(command: String): CommandResult {
                   val cmd = command.lowercase(Locale.getDefault()).trim()
 
-                  // ১. টাইপিং কমান্ড
                   if (cmd.startsWith("টাইপ") || cmd.startsWith("type ") ||
                       cmd.contains("লিখে দাও") || cmd.contains("টাইপ করো") || cmd.contains("লিখো")) {
                       return typeCmd(cmd)
                   }
 
-                  // ২. কে কল দিয়েছে / মিসড কল
                   if (cmd.contains("কে কল") || cmd.contains("কল দিয়েছে") ||
                       cmd.contains("মিসড কল") || cmd.contains("who called") ||
                       cmd.contains("last call") || cmd.contains("কল দিয়েছিল")) {
                       return CommandResult(lastCallInfo(cmd), speak = true)
                   }
 
-                  // ৩. সময়, তারিখ, ব্যাটারি (বলবে)
                   if (cmd.contains("কটা") || cmd.contains("সময়") || cmd.contains("time")) {
                       return CommandResult(timeNow(), speak = true)
                   }
@@ -513,7 +512,6 @@ jobs:
                       return CommandResult(batteryStatus(), speak = true)
                   }
 
-                  // ৪. সিস্টেম নেভিগেশন ও স্ক্রল (নীরব)
                   if (cmd.contains("হোম স্ক্রিন") || cmd.contains("হোমে যাও") ||
                       cmd.contains("home screen") || cmd == "home" || cmd == "হোম") {
                       return globalSilent(AccessibilityService.GLOBAL_ACTION_HOME, "হোম স্ক্রিনে যাওয়া হলো")
@@ -539,7 +537,6 @@ jobs:
                       return scrollCmd(cmd)
                   }
 
-                  // ৫. টর্চ, স্ক্রিনশট, ভলিউম (নীরব)
                   if (cmd.contains("টর্চ") || cmd.contains("torch") ||
                       cmd.contains("ফ্ল্যাশ") || cmd.contains("flash") ||
                       cmd.contains("লাইট") || cmd.contains("light")) {
@@ -553,7 +550,6 @@ jobs:
                       return CommandResult(volume(cmd), speak = false)
                   }
 
-                  // ৬. মেসেজ / ইমেইল / ভিডিও কল / কল
                   if (cmd.contains("ভিডিও কল") || cmd.contains("video call") ||
                       ((cmd.contains("হোয়াটসঅ্যাপ") || cmd.contains("whatsapp") ||
                           cmd.contains("মেসেঞ্জার") || cmd.contains("messenger") ||
@@ -573,13 +569,11 @@ jobs:
                       return CommandResult(dial(cmd), speak = false)
                   }
 
-                  // ৭. ম্যাপ নেভিগেশন
                   if (cmd.contains("নেভিগেশন") || cmd.contains("navigation") ||
                       cmd.contains("যেতে চাই") || cmd.contains("নিয়ে চলো") || cmd.contains("রাস্তা")) {
                       return CommandResult(navigation(cmd), speak = false)
                   }
 
-                  // ৮. সরাসরি নির্দিষ্ট অ্যাপে যাওয়া (ইমু/হোয়াটসঅ্যাপ/ফেসবুক/মেসেঞ্জার/ইনস্টাগ্রাম)
                   for ((alias, pkg) in appAliases) {
                       if (cmd.contains(alias) &&
                           (cmd.contains("যাও") || cmd.contains("ওপেন") || cmd.contains("open") ||
@@ -594,14 +588,12 @@ jobs:
                       }
                   }
 
-                  // ৯. ভিডিও / গান (ইউটিউব অ্যাপে)
                   if (cmd.contains("ভিডিও") || cmd.contains("video") ||
                       cmd.contains("ইউটিউব") || cmd.contains("youtube") ||
                       cmd.contains("গান") || cmd.contains("song")) {
                       return CommandResult(playVideo(cmd), speak = false)
                   }
 
-                  // ১০. ওয়াইফাই, ব্লুটুথ, ড্রাইভ, ফাইল
                   if (cmd.contains("ওয়াইফাই") || cmd.contains("wifi") || cmd.contains("ওয়াই-ফাই")) {
                       return CommandResult(wifi(), speak = false)
                   }
@@ -616,13 +608,11 @@ jobs:
                       return CommandResult(searchFile(cmd), speak = false)
                   }
 
-                  // ১১. অ্যাপ ওপেন
                   if (cmd.contains("ওপেন") || cmd.contains("open") ||
                       cmd.contains("খোলো") || cmd.contains("চালু")) {
                       return CommandResult(openApp(cmd), speak = false)
                   }
 
-                  // ১২. প্রশ্ন / সাধারণ কথোপকথন (উত্তর দেবে)
                   if (cmd.contains("লেখাপড়া") || cmd.contains("কি করছ") ||
                       cmd.contains("কী করছ") || cmd.contains("what are you doing")) {
                       return CommandResult("মালিক, আমি এখন আপনার নির্দেশের অপেক্ষায় আছি।", speak = true)
@@ -641,7 +631,7 @@ jobs:
               }
 
               private fun typeCmd(cmd: String): CommandResult {
-                  var text = cmd
+                  val text = cmd
                       .replace("টাইপ করো", "")
                       .replace("টাইপ কর", "")
                       .replace("টাইপ", "")
@@ -653,21 +643,21 @@ jobs:
                       .trim()
                   if (text.isEmpty()) return CommandResult("কী টাইপ করব তা বলুন", speak = false)
                   val svc = ScreenCaptureService.instance
-                      ?: return CommandResult("আগে Accessibility সার্ভিস চালু করুন", speak = true)
+                  if (svc == null) return CommandResult("আগে Accessibility সার্ভিস চালু করুন", speak = true)
                   svc.typeText(text)
                   return CommandResult("টাইপ করা হয়েছে", speak = false)
               }
 
               private fun globalSilent(action: Int, msg: String): CommandResult {
                   val svc = ScreenCaptureService.instance
-                      ?: return CommandResult("Accessibility চালু করুন", speak = true)
+                  if (svc == null) return CommandResult("Accessibility চালু করুন", speak = true)
                   svc.performGlobal(action)
                   return CommandResult(msg, speak = false)
               }
 
               private fun scrollCmd(cmd: String): CommandResult {
                   val svc = ScreenCaptureService.instance
-                      ?: return CommandResult("Accessibility চালু করুন", speak = true)
+                  if (svc == null) return CommandResult("Accessibility চালু করুন", speak = true)
                   val isSwipe = cmd.contains("টানো") || cmd.contains("swipe")
                   val isUpWord = cmd.contains("উপরে") || cmd.contains("up") || cmd.contains("উপরের")
                   val isDownWord = cmd.contains("নিচে") || cmd.contains("down") || cmd.contains("নিচের")
@@ -755,26 +745,32 @@ jobs:
               }
 
               private fun dial(cmd: String): String {
-                  val (number, name) = extractPhoneOrContact(cmd, listOf("কল", "call", "ফোন", "করো", "কর", "দাও"))
-                  val target = number ?: return "নম্বর বা কন্টাক্ট পাওয়া যায়নি"
-                  launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$target")))
-                  return "কল খোলা হচ্ছে: ${name.ifEmpty { target }}"
+                  val pair = extractPhoneOrContact(cmd, listOf("কল", "call", "ফোন", "করো", "কর", "দাও"))
+                  val number = pair.first
+                  val name = pair.second
+                  if (number == null) return "নম্বর বা কন্টাক্ট পাওয়া যায়নি"
+                  launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
+                  return "কল খোলা হচ্ছে: ${if (name.isEmpty()) number else name}"
               }
 
               private fun videoCall(cmd: String): String {
-                  val (number, name) = extractPhoneOrContact(cmd, listOf("ভিডিও", "video", "কল", "call", "হোয়াটসঅ্যাপ", "whatsapp", "মেসেঞ্জার", "messenger", "ইমু", "imo", "করো", "দাও"))
+                  val pair = extractPhoneOrContact(cmd, listOf("ভিডিও", "video", "কল", "call", "হোয়াটসঅ্যাপ", "whatsapp", "মেসেঞ্জার", "messenger", "ইমু", "imo", "করো", "দাও"))
+                  val number = pair.first
+                  val name = pair.second
                   val pkg = when {
                       cmd.contains("মেসেঞ্জার") || cmd.contains("messenger") -> "com.facebook.orca"
                       cmd.contains("ইমু") || cmd.contains("imo") -> "com.imo.android.imoim"
                       else -> "com.whatsapp"
                   }
                   if (number != null) {
-                      val clean = if (number.startsWith("0")) "88${number.drop(1)}" else number
+                      val n = number
+                      val clean = if (n.startsWith("0")) "88${n.drop(1)}" else n
                       val uri = Uri.parse("https://wa.me/$clean")
-                      val intent = Intent(Intent.ACTION_VIEW, uri).apply { setPackage(pkg) }
+                      val intent = Intent(Intent.ACTION_VIEW, uri)
+                      intent.setPackage(pkg)
                       return try {
                           launch(intent)
-                          "চ্যাট খোলা হচ্ছে: ${name.ifEmpty { clean }}"
+                          "চ্যাট খোলা হচ্ছে: ${if (name.isEmpty()) clean else name}"
                       } catch (e: Exception) {
                           openAppByPkg(pkg)
                           "অ্যাপ খোলা হলো"
@@ -796,16 +792,21 @@ jobs:
               private fun sms(cmd: String): String {
                   val clean = cmd.replace("মেসেজ", " ").replace("message", " ")
                       .replace("sms", " ").replace("এসএমএস", " ")
-                  val (number, name) = extractPhoneOrContact(clean.substringBefore("বল"), listOf("পাঠাও", "send", "করো", "দাও", "লিখে"))
+                  val pair = extractPhoneOrContact(clean.substringBefore("বল"), listOf("পাঠাও", "send", "করো", "দাও", "লিখে"))
+                  val number = pair.first
+                  val name = pair.second
                   val target = number ?: return "কাকে মেসেজ পাঠাবে তা পাইনি"
                   var body = if (clean.contains("বল")) clean.substringAfter("বল").trim() else ""
-                  if (body.isEmpty() && clean.contains("লিখে")) body = clean.substringAfter("লিখে").replace("সেন্ড কর", "").replace("পাঠাও", "").trim()
+                  if (body.isEmpty() && clean.contains("লিখে")) {
+                      body = clean.substringAfter("লিখে").replace("সেন্ড কর", "").replace("পাঠাও", "").trim()
+                  }
 
                   if (cmd.contains("হোয়াটসঅ্যাপ") || cmd.contains("whatsapp")) {
                       val num = if (target.startsWith("0")) "88${target.drop(1)}" else target
                       val encoded = Uri.encode(body)
                       val uri = Uri.parse("https://wa.me/$num?text=$encoded")
-                      val intent = Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.whatsapp") }
+                      val intent = Intent(Intent.ACTION_VIEW, uri)
+                      intent.setPackage("com.whatsapp")
                       return try {
                           launch(intent)
                           "হোয়াটসঅ্যাপে মেসেজ প্রস্তুত"
@@ -814,21 +815,19 @@ jobs:
                       }
                   }
 
-                  val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$target")).apply {
-                      putExtra("sms_body", body)
-                  }
+                  val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$target"))
+                  intent.putExtra("sms_body", body)
                   launch(intent)
-                  return "${name.ifEmpty { target }} কে মেসেজ খোলা হলো"
+                  return "${if (name.isEmpty()) target else name} কে মেসেজ খোলা হলো"
               }
 
               private fun email(cmd: String): String {
                   val addr = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
                       .find(cmd)?.value ?: ""
-                  val intent = Intent(Intent.ACTION_SENDTO).apply {
-                      data = Uri.parse("mailto:$addr")
-                      putExtra(Intent.EXTRA_SUBJECT, "Voice Command")
-                      putExtra(Intent.EXTRA_TEXT, cmd)
-                  }
+                  val intent = Intent(Intent.ACTION_SENDTO)
+                  intent.data = Uri.parse("mailto:$addr")
+                  intent.putExtra(Intent.EXTRA_SUBJECT, "Voice Command")
+                  intent.putExtra(Intent.EXTRA_TEXT, cmd)
                   launch(intent)
                   return "ইমেইল অ্যাপ খোলা হলো"
               }
@@ -846,9 +845,8 @@ jobs:
                       .trim()
                   if (dest.isEmpty()) return "কোথায় যাবে তা বলুন"
                   val uri = Uri.parse("google.navigation:q=${Uri.encode(dest)}")
-                  val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                      setPackage("com.google.android.apps.maps")
-                  }
+                  val intent = Intent(Intent.ACTION_VIEW, uri)
+                  intent.setPackage("com.google.android.apps.maps")
                   return try {
                       launch(intent)
                       "নেভিগেশন চালু হচ্ছে: $dest"
@@ -883,17 +881,15 @@ jobs:
                   }
 
                   val searchUri = Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q)}")
-                  val ytIntent = Intent(Intent.ACTION_VIEW, searchUri).apply {
-                      setPackage("com.google.android.youtube")
-                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  }
+                  val ytIntent = Intent(Intent.ACTION_VIEW, searchUri)
+                  ytIntent.setPackage("com.google.android.youtube")
+                  ytIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                   return try {
                       context.startActivity(ytIntent)
                       "ইউটিউবে '$q' চালানো হচ্ছে"
                   } catch (e: Exception) {
-                      val webIntent = Intent(Intent.ACTION_VIEW, searchUri).apply {
-                          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      }
+                      val webIntent = Intent(Intent.ACTION_VIEW, searchUri)
+                      webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                       context.startActivity(webIntent)
                       "ব্রাউজারে '$q' খোলা হচ্ছে"
                   }
@@ -974,7 +970,8 @@ jobs:
                   val found = mutableListOf<String>()
                   context.contentResolver.query(uri, cols, sel, args, null)?.use { c ->
                       while (c.moveToNext() && found.size < 5) {
-                          found.add(c.getString(0))
+                          val colIdx = c.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                          if (colIdx >= 0) found.add(c.getString(colIdx))
                       }
                   }
                   return if (found.isEmpty()) "'$q' নামের ফাইল পাওয়া যায়নি"
@@ -1036,7 +1033,7 @@ jobs:
               }
 
               private fun askQuestion(cmd: String): String? {
-                  val mathMatch = Regex("([0-9]+)\\s*([+\\-*/x×])\\s*([0-9]+)").find(cmd)
+                  val mathMatch = Regex("([0-9]+)\\s*([+*/x×-])\\s*([0-9]+)").find(cmd)
                   if (mathMatch != null) {
                       val a = mathMatch.groupValues[1].toDoubleOrNull()
                       val op = mathMatch.groupValues[2]
@@ -1067,10 +1064,9 @@ jobs:
                       val q = cmd.replace(Regex("[?।]"), "").trim()
                       val enc = URLEncoder.encode(q, "UTF-8")
                       val url = URL("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
-                      val conn = (url.openConnection() as HttpURLConnection).apply {
-                          connectTimeout = 4000
-                          readTimeout = 4000
-                      }
+                      val conn = url.openConnection() as HttpURLConnection
+                      conn.connectTimeout = 4000
+                      conn.readTimeout = 4000
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val abstractText = json.optString("AbstractText")
@@ -1124,7 +1120,6 @@ jobs:
                       setShowWhenLocked(true)
                       setTurnScreenOn(true)
                   } else {
-                      @Suppress("DEPRECATION")
                       window.addFlags(
                           WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                               WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
@@ -1170,10 +1165,9 @@ jobs:
                       override fun onPartialResults(p: Bundle?) {}
                       override fun onEvent(e: Int, p: Bundle?) {}
                   })
-                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
-                  }
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "bn-BD")
                   recognizer?.startListening(intent)
               }
 
@@ -1280,7 +1274,7 @@ jobs:
                                   try {
                                       val tone = ToneGenerator(AudioManager.STREAM_ALARM, 80)
                                       tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 800)
-                                  } catch (_: Exception) {}
+                                  } catch (e: Exception) {}
                               }
                           }
                       } else if (level > 25 || charging) {
@@ -1296,7 +1290,6 @@ jobs:
 
                   val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                   wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyVoice::BgWakeLock")
-                  @Suppress("DEPRECATION")
                   wakeLock?.acquire(10 * 60 * 1000L)
 
                   tts = TextToSpeech(this) { status ->
@@ -1312,7 +1305,7 @@ jobs:
                   startForegroundWithType(buildNotification("🎤 সেরু সবসময় শুনছে..."))
 
                   val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                  if (Build.VERSION.SDK_INT >= 33) {
                       registerReceiver(batteryReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                   } else {
                       registerReceiver(batteryReceiver, filter)
@@ -1344,26 +1337,25 @@ jobs:
                               if (lower.contains("সেরু") || lower.contains("seru") ||
                                   lower.contains("শেরু") || lower == "সেরু") {
                                   mainHandler.post {
-                                      val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java).apply {
-                                          addFlags(
-                                              Intent.FLAG_ACTIVITY_NEW_TASK or
-                                                  Intent.FLAG_ACTIVITY_NO_HISTORY or
-                                                  Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                                          )
-                                      }
+                                      val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
+                                      wakeIntent.addFlags(
+                                          Intent.FLAG_ACTIVITY_NEW_TASK or
+                                              Intent.FLAG_ACTIVITY_NO_HISTORY or
+                                              Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                                      )
                                       startActivity(wakeIntent)
                                   }
                               } else {
-                                  Thread {
+                                  Thread(Runnable {
                                       val res = handler.execute(text)
-                                      mainHandler.post {
+                                      mainHandler.post(Runnable {
                                           if (res.speak) {
                                               tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "bg_cmd")
                                           } else {
                                               Toast.makeText(applicationContext, "👉 ${res.text}", Toast.LENGTH_SHORT).show()
                                           }
-                                      }
-                                  }.start()
+                                      })
+                                  }).start()
                               }
                           }
                           if (isRunning) {
@@ -1381,11 +1373,10 @@ jobs:
                   if (isListening || !isRunning) return
                   isListening = true
                   val lang = if (useEnglishFallback) "en-US" else "bn-BD"
-                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
-                  }
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
                   try {
                       speechRecognizer.startListening(intent)
                   } catch (e: Exception) {
@@ -1407,9 +1398,8 @@ jobs:
               }
 
               private fun buildNotification(text: String): Notification {
-                  val stopIntent = Intent(this, VoiceService::class.java).apply {
-                      action = "STOP_SERVICE"
-                  }
+                  val stopIntent = Intent(this, VoiceService::class.java)
+                  stopIntent.action = "STOP_SERVICE"
                   val stopPending = PendingIntent.getService(
                       this, 2, stopIntent,
                       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -1454,12 +1444,14 @@ jobs:
                   mainHandler.removeCallbacksAndMessages(null)
                   try {
                       unregisterReceiver(batteryReceiver)
-                  } catch (_: Exception) {}
+                  } catch (e: Exception) {}
                   try {
                       speechRecognizer.destroy()
-                  } catch (_: Exception) {}
+                  } catch (e: Exception) {}
                   tts?.shutdown()
-                  wakeLock?.let { if (it.isHeld) it.release() }
+                  if (wakeLock != null && wakeLock!!.isHeld) {
+                      wakeLock!!.release()
+                  }
                   super.onDestroy()
               }
           }
@@ -1621,10 +1613,9 @@ jobs:
               }
 
               private fun showPinLock() {
-                  val input = EditText(this).apply {
-                      inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-                      hint = "গোপন PIN দিন"
-                  }
+                  val input = EditText(this)
+                  input.inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                  input.hint = "গোপন PIN দিন"
                   val dialog = AlertDialog.Builder(this)
                       .setTitle("🔒 সেরু ব্যক্তিগত ভয়েস অ্যাপ")
                       .setMessage("শুধু আপনি ব্যবহারের জন্য PIN দিন")
@@ -1647,15 +1638,15 @@ jobs:
               }
 
               private fun processCommand(command: String) {
-                  Thread {
+                  Thread(Runnable {
                       val res = handler.execute(command)
-                      mainHandler.post {
+                      mainHandler.post(Runnable {
                           tvResult.text = "👉 ${res.text}"
                           if (res.speak) {
                               tts.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "cmd")
                           }
-                      }
-                  }.start()
+                      })
+                  }).start()
               }
 
               private fun startListening() {
@@ -1671,12 +1662,11 @@ jobs:
                   }
                   isListening = true
                   val lang = if (useEnglishFallback) "en-US" else "bn-BD"
-                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
-                      putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                  }
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+                  intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                   speechRecognizer.startListening(intent)
               }
 
