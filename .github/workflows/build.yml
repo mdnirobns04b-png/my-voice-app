@@ -84,8 +84,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 2
+                  versionName "2.0"
               }
               buildTypes {
                   release {
@@ -122,6 +122,11 @@ jobs:
               <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
               <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
               <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
 
               <queries>
                   <intent>
@@ -150,6 +155,11 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+
+                  <service
+                      android:name=".VoiceService"
+                      android:exported="false"
+                      android:foregroundServiceType="microphone" />
 
                   <service
                       android:name=".ScreenCaptureService"
@@ -188,58 +198,77 @@ jobs:
 
           cat << 'EOF' > app/src/main/res/layout/activity_main.xml
           <?xml version="1.0" encoding="utf-8"?>
-          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+          <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent"
-              android:layout_height="match_parent"
-              android:orientation="vertical"
-              android:gravity="center"
-              android:padding="20dp">
+              android:layout_height="match_parent">
 
-              <TextView
-                  android:id="@+id/tvStatus"
-                  android:layout_width="wrap_content"
-                  android:layout_height="wrap_content"
-                  android:text="PIN যাচাই হয়েছে"
-                  android:textSize="16sp"
-                  android:layout_marginBottom="8dp" />
-
-              <TextView
-                  android:id="@+id/tvResult"
+              <LinearLayout
                   android:layout_width="match_parent"
                   android:layout_height="wrap_content"
-                  android:gravity="center"
-                  android:text="🎤 বাটনে চাপ দিয়ে বাংলা বা ইংরেজিতে বলুন"
-                  android:textSize="18sp"
-                  android:layout_marginBottom="20dp" />
+                  android:orientation="vertical"
+                  android:gravity="center_horizontal"
+                  android:padding="20dp">
 
-              <Button
-                  android:id="@+id/btnListen"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:text="🎤 কথা বলুন (ভয়েস কমান্ড)" />
+                  <TextView
+                      android:id="@+id/tvStatus"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:text="PIN যাচাই হয়েছে"
+                      android:textSize="15sp"
+                      android:layout_marginBottom="8dp" />
 
-              <Button
-                  android:id="@+id/btnContinuous"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:layout_marginTop="8dp"
-                  android:text="🔁 সবসময় শুনতে থাকা: বন্ধ" />
+                  <TextView
+                      android:id="@+id/tvResult"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:gravity="center"
+                      android:text="🎤 বাটনে চাপ দিয়ে বাংলা বা ইংরেজিতে বলুন"
+                      android:textSize="18sp"
+                      android:layout_marginBottom="16dp" />
 
-              <EditText
-                  android:id="@+id/etCommand"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:layout_marginTop="20dp"
-                  android:hint="অথবা এখানে কমান্ড লিখুন (যেমন: টর্চ অন করো)"
-                  android:inputType="text" />
+                  <Button
+                      android:id="@+id/btnBgService"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:text="🚀 ব্যাকগ্রাউন্ডে সবসময় শুনুন: বন্ধ" />
 
-              <Button
-                  android:id="@+id/btnSend"
-                  android:layout_width="match_parent"
-                  android:layout_height="wrap_content"
-                  android:layout_marginTop="8dp"
-                  android:text="কমান্ড পাঠান" />
-          </LinearLayout>
+                  <Button
+                      android:id="@+id/btnOverlay"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="8dp"
+                      android:text="🪟 Display over other apps অনুমতি" />
+
+                  <Button
+                      android:id="@+id/btnAccessibility"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="8dp"
+                      android:text="♿ Accessibility সেটিংস (স্ক্রিনশট)" />
+
+                  <Button
+                      android:id="@+id/btnListen"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="16dp"
+                      android:text="🎤 একবার কথা বলুন" />
+
+                  <EditText
+                      android:id="@+id/etCommand"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="16dp"
+                      android:hint="অথবা এখানে কমান্ড লিখুন"
+                      android:inputType="text" />
+
+                  <Button
+                      android:id="@+id/btnSend"
+                      android:layout_width="match_parent"
+                      android:layout_height="wrap_content"
+                      android:layout_marginTop="8dp"
+                      android:text="কমান্ড পাঠান" />
+              </LinearLayout>
+          </ScrollView>
           EOF
 
           cat << 'EOF' > app/src/main/java/com/myvoice/assistant/ScreenCaptureService.kt
@@ -355,6 +384,11 @@ jobs:
                   "ক্যালকুলেটর" to "com.coloros.calculator"
               )
 
+              private fun launch(intent: Intent) {
+                  intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  context.startActivity(intent)
+              }
+
               fun execute(command: String): String {
                   val cmd = command.lowercase(Locale.getDefault()).trim()
                   return when {
@@ -416,7 +450,7 @@ jobs:
               private fun dial(cmd: String): String {
                   val (number, name) = extractPhoneOrContact(cmd, listOf("কল", "call", "ফোন", "করো", "কর", "দাও"))
                   val target = number ?: return "নম্বর বা কন্টাক্ট পাওয়া যায়নি"
-                  context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$target")))
+                  launch(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$target")))
                   return "কল খোলা হচ্ছে: ${name.ifEmpty { target }}"
               }
 
@@ -428,7 +462,7 @@ jobs:
                       val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$clean"))
                       intent.setPackage(pkg)
                       return try {
-                          context.startActivity(intent)
+                          launch(intent)
                           "হোয়াটসঅ্যাপ চ্যাট খোলা হচ্ছে: ${name.ifEmpty { clean }}"
                       } catch (e: Exception) {
                           "হোয়াটসঅ্যাপ ইনস্টল নেই"
@@ -447,7 +481,7 @@ jobs:
                   val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$target")).apply {
                       putExtra("sms_body", body)
                   }
-                  context.startActivity(intent)
+                  launch(intent)
                   return "${name.ifEmpty { target }} কে মেসেজ খোলা হলো"
               }
 
@@ -459,7 +493,7 @@ jobs:
                       putExtra(Intent.EXTRA_SUBJECT, "Voice Command")
                       putExtra(Intent.EXTRA_TEXT, cmd)
                   }
-                  context.startActivity(intent)
+                  launch(intent)
                   return "ইমেইল অ্যাপ খোলা হলো"
               }
 
@@ -480,10 +514,10 @@ jobs:
                       setPackage("com.google.android.apps.maps")
                   }
                   return try {
-                      context.startActivity(intent)
+                      launch(intent)
                       "নেভিগেশন চালু হচ্ছে: $dest"
                   } catch (e: Exception) {
-                      context.startActivity(Intent(Intent.ACTION_VIEW,
+                      launch(Intent(Intent.ACTION_VIEW,
                           Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${Uri.encode(dest)}")))
                       "ম্যাপে খোলা হচ্ছে: $dest"
                   }
@@ -505,10 +539,10 @@ jobs:
                   val yt = Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:${Uri.encode(q)}"))
                   yt.setPackage("com.google.android.youtube")
                   return try {
-                      context.startActivity(yt)
+                      launch(yt)
                       "ইউটিউবে চালানো হচ্ছে: $q"
                   } catch (e: Exception) {
-                      context.startActivity(Intent(Intent.ACTION_VIEW,
+                      launch(Intent(Intent.ACTION_VIEW,
                           Uri.parse("https://www.youtube.com/results?search_query=${Uri.encode(q)}")))
                       "ইউটিউবে সার্চ করা হচ্ছে: $q"
                   }
@@ -553,20 +587,20 @@ jobs:
               private fun wifi(): String {
                   return try {
                       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                          context.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
+                          launch(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
                       } else {
-                          context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                          launch(Intent(Settings.ACTION_WIFI_SETTINGS))
                       }
                       "ওয়াইফাই প্যানেল খোলা হলো (Android নিয়মে সরাসরি অফ করা যায় না)"
                   } catch (e: Exception) {
-                      context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                      launch(Intent(Settings.ACTION_WIFI_SETTINGS))
                       "ওয়াইফাই সেটিংস খোলা হলো"
                   }
               }
 
               private fun bluetooth(): String {
                   return try {
-                      context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                      launch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
                       "ব্লুটুথ সেটিংস খোলা হলো"
                   } catch (e: Exception) {
                       "ব্লুটুথ সেটিংস খোলা যায়নি"
@@ -577,7 +611,7 @@ jobs:
                   val q = cmd.replace("ড্রাইভ", " ").replace("drive", " ")
                       .replace("ফাইল", " ").replace("খুঁজ", " ").replace("search", " ").trim()
                   val url = "https://drive.google.com/drive/search?q=${Uri.encode(q)}"
-                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                  launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                   return "ড্রাইভে খোঁজা হচ্ছে: $q"
               }
 
@@ -613,9 +647,9 @@ jobs:
                   for ((alias, pkg) in appAliases) {
                       if (cmd.contains(alias)) {
                           name = alias
-                          val launch = context.packageManager.getLaunchIntentForPackage(pkg)
-                          if (launch != null) {
-                              context.startActivity(launch)
+                          val launchIntent = context.packageManager.getLaunchIntentForPackage(pkg)
+                          if (launchIntent != null) {
+                              launch(launchIntent)
                               return "$alias খোলা হলো"
                           }
                       }
@@ -628,9 +662,9 @@ jobs:
                       pm.getApplicationLabel(it).toString().lowercase().contains(name.lowercase())
                   }
                   if (target != null) {
-                      val launch = pm.getLaunchIntentForPackage(target.packageName)
-                      if (launch != null) {
-                          context.startActivity(launch)
+                      val launchIntent = pm.getLaunchIntentForPackage(target.packageName)
+                      if (launchIntent != null) {
+                          launch(launchIntent)
                           return "${pm.getApplicationLabel(target)} খোলা হলো"
                       }
                   }
@@ -655,16 +689,197 @@ jobs:
           }
           EOF
 
+          cat << 'EOF' > app/src/main/java/com/myvoice/assistant/VoiceService.kt
+          package com.myvoice.assistant
+
+          import android.app.Notification
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.PendingIntent
+          import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.widget.Toast
+          import androidx.core.app.NotificationCompat
+          import java.util.Locale
+
+          class VoiceService : Service() {
+
+              companion object {
+                  var isRunning = false
+                  const val CHANNEL_ID = "myvoice_bg_channel"
+                  const val NOTIF_ID = 777
+              }
+
+              private lateinit var speechRecognizer: SpeechRecognizer
+              private lateinit var handler: CommandHandler
+              private var tts: TextToSpeech? = null
+              private var isListening = false
+              private var useEnglishFallback = false
+              private val mainHandler = Handler(Looper.getMainLooper())
+
+              override fun onCreate() {
+                  super.onCreate()
+                  isRunning = true
+                  handler = CommandHandler(this)
+
+                  tts = TextToSpeech(this) { status ->
+                      if (status == TextToSpeech.SUCCESS) {
+                          val bn = Locale("bn", "BD")
+                          if (tts?.isLanguageAvailable(bn) ?: 0 >= TextToSpeech.LANG_AVAILABLE) {
+                              tts?.language = bn
+                          }
+                      }
+                  }
+
+                  createNotificationChannel()
+                  startForegroundWithType(buildNotification("🎤 MyVoice সবসময় শুনছে..."))
+
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
+                  speechRecognizer.setRecognitionListener(object : RecognitionListener {
+                      override fun onReadyForSpeech(params: Bundle?) {}
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(rmsdB: Float) {}
+                      override fun onBufferReceived(buffer: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onError(error: Int) {
+                          isListening = false
+                          if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                              error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
+                              useEnglishFallback = true
+                          }
+                          if (isRunning) {
+                              mainHandler.postDelayed({ startListening() }, 1500)
+                          }
+                      }
+                      override fun onResults(results: Bundle?) {
+                          isListening = false
+                          val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                              ?.firstOrNull() ?: ""
+                          if (text.isNotEmpty()) {
+                              mainHandler.post {
+                                  val reply = handler.execute(text)
+                                  Toast.makeText(applicationContext, "👉 $reply", Toast.LENGTH_SHORT).show()
+                                  tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "bg_cmd")
+                              }
+                          }
+                          if (isRunning) {
+                              mainHandler.postDelayed({ startListening() }, 1000)
+                          }
+                      }
+                      override fun onPartialResults(partialResults: Bundle?) {}
+                      override fun onEvent(eventType: Int, params: Bundle?) {}
+                  })
+
+                  startListening()
+              }
+
+              private fun startListening() {
+                  if (isListening || !isRunning) return
+                  isListening = true
+                  val lang = if (useEnglishFallback) "en-US" else "bn-BD"
+                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                      putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
+                  }
+                  try {
+                      speechRecognizer.startListening(intent)
+                  } catch (e: Exception) {
+                      isListening = false
+                      mainHandler.postDelayed({ startListening() }, 2000)
+                  }
+              }
+
+              private fun createNotificationChannel() {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      val channel = NotificationChannel(
+                          CHANNEL_ID,
+                          "MyVoice Background Mic",
+                          NotificationManager.IMPORTANCE_LOW
+                      )
+                      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                      nm.createNotificationChannel(channel)
+                  }
+              }
+
+              private fun buildNotification(text: String): Notification {
+                  val stopIntent = Intent(this, VoiceService::class.java).apply {
+                      action = "STOP_SERVICE"
+                  }
+                  val stopPending = PendingIntent.getService(
+                      this, 2, stopIntent,
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  val openIntent = Intent(this, MainActivity::class.java)
+                  val openPending = PendingIntent.getActivity(
+                      this, 1, openIntent,
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                  )
+
+                  return NotificationCompat.Builder(this, CHANNEL_ID)
+                      .setContentTitle("MyVoice চালু আছে")
+                      .setContentText(text)
+                      .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .setContentIntent(openPending)
+                      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "বন্ধ করুন", stopPending)
+                      .setOngoing(true)
+                      .build()
+              }
+
+              private fun startForegroundWithType(notification: Notification) {
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                  } else {
+                      startForeground(NOTIF_ID, notification)
+                  }
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  if (intent?.action == "STOP_SERVICE") {
+                      stopSelf()
+                      return START_NOT_STICKY
+                  }
+                  return START_STICKY
+              }
+
+              override fun onBind(intent: Intent?): IBinder? = null
+
+              override fun onDestroy() {
+                  isRunning = false
+                  mainHandler.removeCallbacksAndMessages(null)
+                  try {
+                      speechRecognizer.destroy()
+                  } catch (_: Exception) {}
+                  tts?.shutdown()
+                  super.onDestroy()
+              }
+          }
+          EOF
+
           cat << 'EOF' > app/src/main/java/com/myvoice/assistant/MainActivity.kt
           package com.myvoice.assistant
 
           import android.Manifest
           import android.content.Intent
           import android.content.pm.PackageManager
+          import android.net.Uri
           import android.os.Build
           import android.os.Bundle
           import android.os.Handler
           import android.os.Looper
+          import android.provider.Settings
           import android.speech.RecognitionListener
           import android.speech.RecognizerIntent
           import android.speech.SpeechRecognizer
@@ -689,7 +904,6 @@ jobs:
               private lateinit var handler: CommandHandler
               private lateinit var tts: TextToSpeech
               private var isListening = false
-              private var continuousMode = false
               private var useEnglishFallback = false
 
               private val mainHandler = Handler(Looper.getMainLooper())
@@ -700,8 +914,10 @@ jobs:
 
                   tvResult = findViewById(R.id.tvResult)
                   tvStatus = findViewById(R.id.tvStatus)
+                  val btnBgService = findViewById<Button>(R.id.btnBgService)
+                  val btnOverlay = findViewById<Button>(R.id.btnOverlay)
+                  val btnAccessibility = findViewById<Button>(R.id.btnAccessibility)
                   val btnListen = findViewById<Button>(R.id.btnListen)
-                  val btnContinuous = findViewById<Button>(R.id.btnContinuous)
                   val etCommand = findViewById<EditText>(R.id.etCommand)
                   val btnSend = findViewById<Button>(R.id.btnSend)
 
@@ -717,6 +933,7 @@ jobs:
                   }
 
                   requestPermissions()
+                  updateBgButton(btnBgService)
 
                   speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                   speechRecognizer.setRecognitionListener(object : RecognitionListener {
@@ -731,15 +948,7 @@ jobs:
                       }
                       override fun onError(error: Int) {
                           isListening = false
-                          if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                              error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-                              error == SpeechRecognizer.ERROR_NO_MATCH) {
-                              useEnglishFallback = true
-                          }
                           tvStatus.text = "ত্রুটি ($error) - আবার চেষ্টা করুন"
-                          if (continuousMode) {
-                              mainHandler.postDelayed({ startListening() }, 1500)
-                          }
                       }
                       override fun onResults(results: Bundle?) {
                           isListening = false
@@ -749,26 +958,44 @@ jobs:
                           if (text.isNotEmpty()) {
                               processCommand(text)
                           }
-                          if (continuousMode) {
-                              mainHandler.postDelayed({ startListening() }, 1200)
-                          }
                       }
                       override fun onPartialResults(partialResults: Bundle?) {}
                       override fun onEvent(eventType: Int, params: Bundle?) {}
                   })
 
-                  btnListen.setOnClickListener {
-                      continuousMode = false
-                      btnContinuous.text = "🔁 সবসময় শুনতে থাকা: বন্ধ"
-                      startListening()
+                  btnBgService.setOnClickListener {
+                      if (VoiceService.isRunning) {
+                          stopService(Intent(this, VoiceService::class.java))
+                          tvStatus.text = "ব্যাকগ্রাউন্ড শোনা বন্ধ"
+                      } else {
+                          if (!canDrawOverlays()) {
+                              Toast.makeText(this, "আগে 'Display over other apps' অনুমতি দিন!", Toast.LENGTH_LONG).show()
+                          }
+                          val intent = Intent(this, VoiceService::class.java)
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              startForegroundService(intent)
+                          } else {
+                              startService(intent)
+                          }
+                          tvStatus.text = "ব্যাকগ্রাউন্ডে সবসময় শুনছে..."
+                      }
+                      mainHandler.postDelayed({ updateBgButton(btnBgService) }, 500)
                   }
 
-                  btnContinuous.setOnClickListener {
-                      continuousMode = !continuousMode
-                      btnContinuous.text = if (continuousMode)
-                          "🔁 সবসময় শুনতে থাকা: চালু" else "🔁 সবসময় শুনতে থাকা: বন্ধ"
-                      if (continuousMode) startListening()
-                      else speechRecognizer.stopListening()
+                  btnOverlay.setOnClickListener {
+                      val intent = Intent(
+                          Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                          Uri.parse("package:$packageName")
+                      )
+                      startActivity(intent)
+                  }
+
+                  btnAccessibility.setOnClickListener {
+                      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+
+                  btnListen.setOnClickListener {
+                      startListening()
                   }
 
                   btnSend.setOnClickListener {
@@ -781,6 +1008,19 @@ jobs:
                   }
 
                   showPinLock()
+              }
+
+              private fun canDrawOverlays(): Boolean {
+                  return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      Settings.canDrawOverlays(this)
+                  } else true
+              }
+
+              private fun updateBgButton(btn: Button) {
+                  btn.text = if (VoiceService.isRunning)
+                      "⏹ ব্যাকগ্রাউন্ডে শোনা বন্ধ করুন"
+                  else
+                      "🚀 ব্যাকগ্রাউন্ডে সবসময় শুনুন: চালু করুন"
               }
 
               private fun showPinLock() {
@@ -823,7 +1063,7 @@ jobs:
                       return
                   }
                   if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-                      Toast.makeText(this, "ফোনে Google Speech Recognition নেই। টেক্সট লিখে কমান্ড দিন।", Toast.LENGTH_LONG).show()
+                      Toast.makeText(this, "Google Speech Recognition নেই। টেক্সট লিখে কমান্ড দিন।", Toast.LENGTH_LONG).show()
                       return
                   }
                   isListening = true
@@ -833,14 +1073,17 @@ jobs:
                       putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
                       putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
                       putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                      putExtra(RecognizerIntent.EXTRA_PROMPT, "বলুন...")
                   }
                   speechRecognizer.startListening(intent)
               }
 
               private fun requestPermissions() {
-                  val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_CONTACTS)
+                  val perms = mutableListOf(
+                      Manifest.permission.RECORD_AUDIO,
+                      Manifest.permission.READ_CONTACTS
+                  )
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                      perms.add(Manifest.permission.POST_NOTIFICATIONS)
                       perms.add(Manifest.permission.READ_MEDIA_IMAGES)
                       perms.add(Manifest.permission.READ_MEDIA_VIDEO)
                       perms.add(Manifest.permission.READ_MEDIA_AUDIO)
@@ -848,6 +1091,11 @@ jobs:
                       perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
                   }
                   ActivityCompat.requestPermissions(this, perms.toTypedArray(), 100)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  updateBgButton(findViewById(R.id.btnBgService))
               }
 
               override fun onDestroy() {
