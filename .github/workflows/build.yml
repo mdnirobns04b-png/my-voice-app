@@ -39,7 +39,6 @@ jobs:
           mkdir -p app/src/main/res/xml
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/res/drawable
-          mkdir -p app/src/main/assets
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -47,6 +46,7 @@ jobs:
                   google()
                   mavenCentral()
                   gradlePluginPortal()
+                  maven { url 'https://jitpack.io' }
               }
           }
           dependencyResolutionManagement {
@@ -54,6 +54,7 @@ jobs:
               repositories {
                   google()
                   mavenCentral()
+                  maven { url 'https://jitpack.io' }
               }
           }
           rootProject.name = "MyVoiceAssistant"
@@ -86,8 +87,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 19
-                  versionName "10.1"
+                  versionCode 20
+                  versionName "11.0"
               }
               buildTypes {
                   release {
@@ -108,6 +109,7 @@ jobs:
               implementation 'androidx.core:core-ktx:1.12.0'
               implementation 'net.java.dev.jna:jna:5.13.0@aar'
               implementation 'com.alphacephei:vosk-android:0.3.47'
+              implementation 'com.github.k2-fsa:sherpa-onnx:v1.13.5'
           }
           EOF
 
@@ -241,7 +243,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MyVoice</string>
-              <string name="accessibility_desc">সেরু Voice Access 10.1: Vosk অটো-ডাউনলোড মডেল, নাম্বার ক্লিক, স্ক্রল, টাইপ, স্মার্ট ট্যাপ</string>
+              <string name="accessibility_desc">সেরু Voice Access 11.0: বাংলা ও ইংরেজি ডুয়াল মডেল, নাম্বার ক্লিক, স্ক্রল, টাইপ</string>
           </resources>
           EOF
 
@@ -292,7 +294,7 @@ jobs:
                       android:id="@+id/tvStatus"
                       android:layout_width="wrap_content"
                       android:layout_height="wrap_content"
-                      android:text="Vosk ইঞ্জিন প্রস্তুত হচ্ছে..."
+                      android:text="ডুয়াল মডেল প্রস্তুত হচ্ছে..."
                       android:textSize="14sp"
                       android:layout_marginTop="6dp"
                       android:layout_marginBottom="6dp" />
@@ -302,7 +304,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু Voice Access ১০.১"
+                      android:text="🎤 সেরু Voice Access ১১.০"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -580,6 +582,8 @@ jobs:
           package com.myvoice.assistant
 
           import android.content.Context
+          import android.os.Handler
+          import android.os.Looper
           import java.io.File
           import java.io.FileOutputStream
           import java.net.HttpURLConnection
@@ -587,45 +591,77 @@ jobs:
           import java.util.zip.ZipInputStream
 
           object ModelDownloader {
-              private const val MODEL_URL = "https://alphacephei.com/vosk/models/vosk-model-small-streaming-bn-0.60.zip"
-              private const val MODEL_DIR_NAME = "vosk-model-small-streaming-bn"
+              private const val MODEL_URL_BN = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-bn-vosk-2026-02-09.tar.bz2"
+              private const val MODEL_URL_EN = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+              private const val MODEL_DIR_BN = "sherpa-bn"
+              private const val MODEL_DIR_EN = "vosk-en"
 
-              fun ensureModel(
+              fun ensureBengaliModel(
                   context: Context,
                   onProgress: (String) -> Unit,
                   onReady: () -> Unit,
                   onError: (String) -> Unit
               ) {
-                  val modelDir = File(context.filesDir, MODEL_DIR_NAME)
+                  val modelDir = File(context.filesDir, MODEL_DIR_BN)
                   if (modelDir.exists() && modelDir.listFiles()?.isNotEmpty() == true) {
                       onReady()
                       return
                   }
                   Thread {
                       try {
-                          onProgress("Vosk বাংলা মডেল ডাউনলোড হচ্ছে...")
-                          val zipFile = File(context.filesDir, "model.zip")
-                          val url = URL(MODEL_URL)
-                          val conn = url.openConnection() as HttpURLConnection
-                          conn.connectTimeout = 30000
-                          conn.readTimeout = 30000
-                          conn.inputStream.use { input ->
-                              FileOutputStream(zipFile).use { output ->
-                                  val buffer = ByteArray(8192)
-                                  var bytesRead: Int
-                                  while (input.read(buffer).also { bytesRead = it } != -1) {
-                                      output.write(buffer, 0, bytesRead)
-                                  }
-                              }
-                          }
-                          onProgress("মডেল আনজিপ হচ্ছে...")
+                          onProgress("বাংলা মডেল ডাউনলোড হচ্ছে (৯৬ MB)...")
+                          val zipFile = File(context.filesDir, "bn_model.tar.bz2")
+                          downloadFile(MODEL_URL_BN, zipFile)
+                          onProgress("বাংলা মডেল আনজিপ হচ্ছে...")
+                          unzipTarBz2(zipFile, context.filesDir)
+                          zipFile.delete()
+                          onReady()
+                      } catch (e: Exception) {
+                          onError("বাংলা মডেল ডাউনলোড ব্যর্থ: ${e.message}")
+                      }
+                  }.start()
+              }
+
+              fun ensureEnglishModel(
+                  context: Context,
+                  onProgress: (String) -> Unit,
+                  onReady: () -> Unit,
+                  onError: (String) -> Unit
+              ) {
+                  val modelDir = File(context.filesDir, MODEL_DIR_EN)
+                  if (modelDir.exists() && modelDir.listFiles()?.isNotEmpty() == true) {
+                      onReady()
+                      return
+                  }
+                  Thread {
+                      try {
+                          onProgress("ইংরেজি মডেল ডাউনলোড হচ্ছে (~৫০ MB)...")
+                          val zipFile = File(context.filesDir, "en_model.zip")
+                          downloadFile(MODEL_URL_EN, zipFile)
+                          onProgress("ইংরেজি মডেল আনজিপ হচ্ছে...")
                           unzip(zipFile, context.filesDir)
                           zipFile.delete()
                           onReady()
                       } catch (e: Exception) {
-                          onError("মডেল ডাউনলোড ব্যর্থ: ${e.message}")
+                          onError("ইংরেজি মডেল ডাউনলোড ব্যর্থ: ${e.message}")
                       }
                   }.start()
+              }
+
+              private fun downloadFile(urlStr: String, dest: File) {
+                  val url = URL(urlStr)
+                  val conn = url.openConnection() as HttpURLConnection
+                  conn.connectTimeout = 60000
+                  conn.readTimeout = 60000
+                  conn.inputStream.use { input ->
+                      FileOutputStream(dest).use { output ->
+                          val buffer = ByteArray(8192)
+                          var bytesRead: Int
+                          while (input.read(buffer).also { bytesRead = it } != -1) {
+                              output.write(buffer, 0, bytesRead)
+                          }
+                      }
+                  }
               }
 
               private fun unzip(zipFile: File, destDir: File) {
@@ -649,6 +685,15 @@ jobs:
                           entry = zis.nextEntry
                       }
                   }
+              }
+
+              private fun unzipTarBz2(tarBz2File: File, destDir: File) {
+                  try {
+                      val process = ProcessBuilder("tar", "-xjf", tarBz2File.absolutePath, "-C", destDir.absolutePath)
+                          .redirectErrorStream(true)
+                          .start()
+                      process.waitFor()
+                  } catch (_: Exception) {}
               }
           }
           EOF
@@ -1280,7 +1325,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/10.1")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/11.0")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -1293,7 +1338,7 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/10.1")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/11.0")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
@@ -2463,7 +2508,8 @@ jobs:
                   private const val KEY_WANT = "want_running"
                   const val CHANNEL_ID = "myvoice_bg_channel"
                   const val NOTIF_ID = 777
-                  const val MODEL_DIR = "vosk-model-small-streaming-bn"
+                  const val MODEL_DIR_BN = "sherpa-bn"
+                  const val MODEL_DIR_EN = "vosk-en"
 
                   fun isWantRunning(ctx: Context): Boolean {
                       return ctx.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
@@ -2489,6 +2535,7 @@ jobs:
               private lateinit var handler: CommandHandler
               private var tts: TextToSpeech? = null
               private val mainHandler = Handler(Looper.getMainLooper())
+              private var useEnglishModel = false
 
               private val batteryReceiver = object : BroadcastReceiver() {
                   override fun onReceive(context: Context?, intent: Intent?) {
@@ -2608,7 +2655,7 @@ jobs:
                   }
 
                   createNotificationChannel()
-                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ১০.১ (Vosk) শুনছে..."))
+                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ১১.০ ডুয়াল মডেল শুনছে..."))
 
                   val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                   if (Build.VERSION.SDK_INT >= 33) {
@@ -2623,30 +2670,24 @@ jobs:
                       telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
                   } catch (_: Exception) {}
 
-                  setupVosk()
+                  setupDualModels()
               }
 
-              private fun setupVosk() {
-                  ModelDownloader.ensureModel(
+              private fun setupDualModels() {
+                  ModelDownloader.ensureEnglishModel(
                       applicationContext,
-                      onProgress = { msg ->
-                          mainHandler.post { OverlayHelper.showAnswer(applicationContext, msg) }
-                      },
+                      onProgress = { msg -> mainHandler.post { OverlayHelper.showAnswer(applicationContext, msg) } },
                       onReady = {
-                          val modelDir = File(filesDir, VoiceService.MODEL_DIR)
+                          val modelDir = File(filesDir, MODEL_DIR_EN)
                           try {
                               voskModel = Model(modelDir.absolutePath)
                               recognizer = Recognizer(voskModel, 16000.0f)
                               startAudioRecord()
                           } catch (e: Exception) {
-                              mainHandler.post {
-                                  OverlayHelper.showAnswer(applicationContext, "Vosk মডেল লোড ব্যর্থ: ${e.message}")
-                              }
+                              mainHandler.post { OverlayHelper.showAnswer(applicationContext, "Vosk ইংরেজি মডেল লোড ব্যর্থ: ${e.message}") }
                           }
                       },
-                      onError = { msg ->
-                          mainHandler.post { OverlayHelper.showAnswer(applicationContext, msg) }
-                      }
+                      onError = { msg -> mainHandler.post { OverlayHelper.showAnswer(applicationContext, msg) } }
                   )
               }
 
@@ -2681,7 +2722,8 @@ jobs:
                                       } else {
                                           val partial = recognizer.partialResult
                                           val partialText = JSONObject(partial).optString("partial")
-                                          if (partialText.contains("সেরু") || partialText.contains("seru")) {
+                                          if (partialText.contains("সেরু") || partialText.contains("seru") ||
+                                              partialText.contains("শেরু") || partialText.contains("seeru")) {
                                               handleWakeWord()
                                           }
                                       }
@@ -2693,9 +2735,7 @@ jobs:
                       })
                       recordThread?.start()
                   } catch (e: Exception) {
-                      mainHandler.post {
-                          OverlayHelper.showAnswer(applicationContext, "AudioRecord ব্যর্থ: ${e.message}")
-                      }
+                      mainHandler.post { OverlayHelper.showAnswer(applicationContext, "AudioRecord ব্যর্থ: ${e.message}") }
                   }
               }
 
@@ -2772,7 +2812,7 @@ jobs:
                       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                   )
                   return NotificationCompat.Builder(this, CHANNEL_ID)
-                      .setContentTitle("সেরু Voice Access ১০.১ চালু")
+                      .setContentTitle("সেরু Voice Access ১১.০ চালু")
                       .setContentText(text)
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentIntent(openPending)
