@@ -85,8 +85,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 16
-                  versionName "8.1"
+                  versionCode 17
+                  versionName "9.0"
               }
               buildTypes {
                   release {
@@ -142,6 +142,7 @@ jobs:
               <uses-permission android:name="android.permission.WAKE_LOCK" />
               <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
               <uses-permission android:name="android.permission.VIBRATE" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
               <queries>
                   <intent>
@@ -216,7 +217,7 @@ jobs:
           <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
               android:accessibilityEventTypes="typeAllMask"
               android:accessibilityFeedbackType="feedbackGeneric"
-              android:accessibilityFlags="flagDefault"
+              android:accessibilityFlags="flagDefault|flagReportViewIds|flagRetrieveInteractiveWindows"
               android:canRetrieveWindowContent="true"
               android:canTakeScreenshot="true"
               android:canPerformGestures="true"
@@ -237,7 +238,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MyVoice</string>
-              <string name="accessibility_desc">সেরু Voice Access: স্ক্রিনশট, স্ক্রিন পড়া, নাম্বার ক্লিক, স্ক্রল, টাইপ, স্মার্ট ট্যাপ ও নেভিগেশনের জন্য চালু করুন</string>
+              <string name="accessibility_desc">সেরু Voice Access 9.0: স্ক্রিনশট, স্ক্রিন পড়া, নাম্বার ক্লিক, স্ক্রল, টাইপ, স্মার্ট ট্যাপ ও নেভিগেশন</string>
           </resources>
           EOF
 
@@ -298,7 +299,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু Voice Access ৮.১ প্রস্তুত"
+                      android:text="🎤 সেরু Voice Access ৯.০ প্রস্তুত"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -450,23 +451,23 @@ jobs:
                           val container = LinearLayout(context).apply {
                               orientation = LinearLayout.HORIZONTAL
                               gravity = Gravity.CENTER_VERTICAL
-                              setPadding(30, 22, 30, 22)
+                              setPadding(28, 20, 28, 20)
                               val bg = GradientDrawable().apply {
                                   setColor(Color.parseColor("#EE0F172A"))
-                                  cornerRadius = 34f
+                                  cornerRadius = 32f
                               }
                               background = bg
                           }
                           val icon = TextView(context).apply {
                               this.text = "🤖"
                               setTextColor(Color.WHITE)
-                              textSize = 20f
-                              setPadding(0, 0, 16, 0)
+                              textSize = 18f
+                              setPadding(0, 0, 14, 0)
                           }
                           val tv = TextView(context).apply {
                               this.text = text
                               setTextColor(Color.WHITE)
-                              textSize = 16f
+                              textSize = 15f
                               maxWidth = 760
                           }
                           container.addView(icon)
@@ -503,12 +504,12 @@ jobs:
                           if (items.isEmpty()) return@Runnable
                           val root = FrameLayout(context)
                           val density = context.resources.displayMetrics.density
-                          val badgeSize = (34 * density).toInt()
+                          val badgeSize = (28 * density).toInt()
                           for ((num, rect) in items) {
                               val badge = TextView(context).apply {
                                   text = num.toString()
                                   setTextColor(Color.WHITE)
-                                  textSize = 16f
+                                  textSize = if (num >= 10) 13f else 15f
                                   gravity = Gravity.CENTER
                                   val bg = GradientDrawable().apply {
                                       shape = GradientDrawable.OVAL
@@ -518,8 +519,8 @@ jobs:
                                   background = bg
                               }
                               val lp = FrameLayout.LayoutParams(badgeSize, badgeSize)
-                              lp.leftMargin = (rect.centerX() - badgeSize / 2).coerceAtLeast(0)
-                              lp.topMargin = (rect.centerY() - badgeSize / 2).coerceAtLeast(0)
+                              lp.leftMargin = (rect.left.coerceAtLeast(0))
+                              lp.topMargin = (rect.top.coerceAtLeast(0))
                               root.addView(badge, lp)
                           }
                           val params = WindowManager.LayoutParams(
@@ -607,6 +608,7 @@ jobs:
               private val recentLock = Any()
               private val numberedNodes = LinkedHashMap<Int, Rect>()
               private var keepAliveStarted = false
+              private var numberBatchStart = 1
 
               override fun onServiceConnected() {
                   instance = this
@@ -650,6 +652,10 @@ jobs:
                   synchronized(recentLock) { return recentPackages.toList().reversed() }
               }
 
+              fun getForegroundPackage(): String? {
+                  return try { rootInActiveWindow?.packageName?.toString() } catch (e: Exception) { null }
+              }
+
               override fun onInterrupt() {}
 
               fun performGlobal(action: Int) {
@@ -669,26 +675,49 @@ jobs:
 
               fun scroll(direction: String) {
                   mainHandler.post(Runnable {
+                      // First try Accessibility scroll action (works in most apps)
+                      val root = rootInActiveWindow
+                      val scrollNode = if (root != null) findScrollable(root) else null
+                      if (scrollNode != null) {
+                          val action = if (direction == "down")
+                              AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                          else
+                              AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                          if (scrollNode.performAction(action)) return@Runnable
+                      }
+                      // Fallback to gesture
                       val metrics = resources.displayMetrics
                       val w = metrics.widthPixels.toFloat()
                       val h = metrics.heightPixels.toFloat()
                       val startY: Float
                       val endY: Float
                       if (direction == "down") {
-                          startY = h * 0.78f
-                          endY = h * 0.22f
+                          startY = h * 0.80f
+                          endY = h * 0.20f
                       } else {
-                          startY = h * 0.22f
-                          endY = h * 0.78f
+                          startY = h * 0.20f
+                          endY = h * 0.80f
                       }
                       val path = Path()
                       path.moveTo(w / 2f, startY)
                       path.lineTo(w / 2f, endY)
                       val gesture = GestureDescription.Builder()
-                          .addStroke(GestureDescription.StrokeDescription(path, 0, 300))
+                          .addStroke(GestureDescription.StrokeDescription(path, 0, 400))
                           .build()
                       dispatchGesture(gesture, null, null)
                   })
+              }
+
+              private fun findScrollable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                  if (node.isScrollable) return node
+                  for (i in 0 until node.childCount) {
+                      val c = node.getChild(i)
+                      if (c != null) {
+                          val f = findScrollable(c)
+                          if (f != null) return f
+                      }
+                  }
+                  return null
               }
 
               fun readScreenText(): String {
@@ -712,25 +741,25 @@ jobs:
                   }
               }
 
-              fun showNumbersOnScreen() {
+              fun showNumbersOnScreen(startIndex: Int = 1) {
                   mainHandler.post(Runnable {
                       numberedNodes.clear()
                       val root = rootInActiveWindow ?: return@Runnable
                       val metrics = resources.displayMetrics
                       val screenW = metrics.widthPixels
                       val screenH = metrics.heightPixels
-                      val candidates = ArrayList<Pair<Rect, String>>()
+                      val candidates = ArrayList<Rect>()
                       collectClickableNodes(root, candidates, screenW, screenH)
-                      val sorted = candidates.sortedWith(compareBy({ it.first.top }, { it.first.left }))
+                      val sorted = candidates.sortedWith(compareBy({ it.top }, { it.left }))
                       val chosen = ArrayList<Pair<Int, Rect>>()
-                      var idx = 1
-                      for ((rect, _) in sorted) {
-                          if (idx > 15) break
+                      var idx = startIndex
+                      for (rect in sorted) {
+                          if (idx > startIndex + 49) break
                           var tooClose = false
                           for ((_, old) in chosen) {
                               val dx = old.centerX() - rect.centerX()
                               val dy = old.centerY() - rect.centerY()
-                              if (dx * dx + dy * dy < 85 * 85) {
+                              if (dx * dx + dy * dy < 45 * 45) {
                                   tooClose = true
                                   break
                               }
@@ -740,24 +769,30 @@ jobs:
                           chosen.add(Pair(idx, rect))
                           idx++
                       }
+                      numberBatchStart = idx
                       OverlayHelper.showNumberBadges(this, chosen)
                   })
               }
 
+              fun showMoreNumbers() {
+                  showNumbersOnScreen(numberBatchStart)
+              }
+
               private fun collectClickableNodes(
                   node: AccessibilityNodeInfo,
-                  out: ArrayList<Pair<Rect, String>>,
+                  out: ArrayList<Rect>,
                   screenW: Int,
                   screenH: Int
               ) {
                   val rect = Rect()
                   node.getBoundsInScreen(rect)
                   val label = (node.text?.toString() ?: "") + " " + (node.contentDescription?.toString() ?: "")
-                  val visible = node.isVisibleToUser && rect.width() >= 50 && rect.height() >= 35 &&
-                      rect.top >= 60 && rect.bottom <= screenH && rect.right <= screenW && rect.left >= 0
+                  val visible = node.isVisibleToUser && rect.width() >= 30 && rect.height() >= 30 &&
+                      rect.top >= 40 && rect.bottom <= screenH && rect.right <= screenW && rect.left >= 0
                   val notFullScreen = !(rect.width() > screenW * 0.96 && rect.height() > screenH * 0.5)
-                  if (visible && notFullScreen && (node.isClickable || label.isNotBlank())) {
-                      out.add(Pair(Rect(rect), label.trim()))
+                  val clickable = node.isClickable || node.isFocusable || label.isNotBlank()
+                  if (visible && notFullScreen && clickable) {
+                      out.add(Rect(rect))
                   }
                   for (i in 0 until node.childCount) {
                       val child = node.getChild(i)
@@ -796,11 +831,11 @@ jobs:
                       val w = metrics.widthPixels.toFloat()
                       val h = metrics.heightPixels.toFloat()
 
-                      if (cmd.contains("ডান দিকে") || cmd.contains("ডানে") || cmd.contains("right side") || cmd.contains("right")) {
+                      if (cmd.contains("ডান দিকে") || cmd.contains("ডানে") || cmd.contains("right")) {
                           tapAt(w * 0.82f, h * 0.50f)
                           return@Runnable
                       }
-                      if (cmd.contains("বাম দিকে") || cmd.contains("বামে") || cmd.contains("left side") || cmd.contains("left")) {
+                      if (cmd.contains("বাম দিকে") || cmd.contains("বামে") || cmd.contains("left")) {
                           tapAt(w * 0.18f, h * 0.50f)
                           return@Runnable
                       }
@@ -1024,32 +1059,58 @@ jobs:
                   "capital of bangladesh" to "The capital of Bangladesh is Dhaka.",
                   "ভারতের রাজধানী" to "ভারতের রাজধানী নতুন দিল্লি।",
                   "capital of india" to "The capital of India is New Delhi.",
+                  "পাকিস্তানের রাজধানী" to "পাকিস্তানের রাজধানী ইসলামাবাদ।",
+                  "আমেরিকার রাজধানী" to "আমেরিকার রাজধানী ওয়াশিংটন ডিসি।",
+                  "চীনের রাজধানী" to "চীনের রাজধানী বেইজিং।",
+                  "জাপানের রাজধানী" to "জাপানের রাজধানী টোকিও।",
+                  "যুক্তরাজ্যের রাজধানী" to "যুক্তরাজ্যের রাজধানী লন্ডন।",
                   "বাংলাদেশের জাতীয় ফুল" to "বাংলাদেশের জাতীয় ফুল শাপলা।",
                   "বাংলাদেশের জাতীয় পশু" to "বাংলাদেশের জাতীয় পশু রয়েল বেঙ্গল টাইগার।",
                   "বাংলাদেশের জাতীয় পাখি" to "বাংলাদেশের জাতীয় পাখি দোয়েল।",
                   "বাংলাদেশের জাতীয় মাছ" to "বাংলাদেশের জাতীয় মাছ ইলিশ।",
+                  "বাংলাদেশের জাতীয় ফল" to "বাংলাদেশের জাতীয় ফল কাঁঠাল।",
+                  "বাংলাদেশের জাতীয় খেলা" to "বাংলাদেশের জাতীয় খেলা কাবাডি।",
+                  "বাংলাদেশের স্বাধীনতা দিবস" to "বাংলাদেশের স্বাধীনতা দিবস ২৬ মার্চ।",
+                  "বাংলাদেশের বিজয় দিবস" to "বাংলাদেশের বিজয় দিবস ১৬ ডিসেম্বর।",
+                  "বাংলা ভাষা দিবস" to "আন্তর্জাতিক মাতৃভাষা দিবস ২১ ফেব্রুয়ারি।",
                   "আইসিটি" to "তথ্য ও যোগাযোগ প্রযুক্তি (ICT) বলতে কম্পিউটার, ইন্টারনেট ও যোগাযোগ ব্যবস্থার সমন্বয়কে বোঝায়।",
                   "পদার্থবিজ্ঞান" to "পদার্থবিজ্ঞান হলো পদার্থ, শক্তি, গতি ও মহাবিশ্বের মৌলিক নিয়ম সম্পর্কিত বিজ্ঞান।",
                   "রসায়ন" to "রসায়ন হলো পদার্থের গঠন, ধর্ম, পরিবর্তন ও বিক্রিয়া সম্পর্কিত বিজ্ঞান।",
                   "জীববিজ্ঞান" to "জীববিজ্ঞান হলো জীব ও প্রাণের বিভিন্নতা, গঠন ও কার্যাবলী সম্পর্কিত বিজ্ঞান।",
+                  "গণিত" to "গণিত হলো সংখ্যা, পরিমাণ, গঠন, স্থান ও পরিবর্তন সম্পর্কিত বিজ্ঞান।",
                   "আইসিটির পূর্ণরূপ" to "ICT এর পূর্ণরূপ হলো Information and Communication Technology।",
                   "cpu" to "CPU এর পূর্ণরূপ Central Processing Unit, যা কম্পিউটারের মস্তিষ্ক হিসেবে কাজ করে।",
                   "ram" to "RAM এর পূর্ণরূপ Random Access Memory, এটি অস্থায়ী মেমোরি।",
                   "rom" to "ROM এর পূর্ণরূপ Read Only Memory, এটি স্থায়ী মেমোরি।",
                   "www" to "WWW এর পূর্ণরূপ World Wide Web।",
                   "http" to "HTTP এর পূর্ণরূপ HyperText Transfer Protocol।",
+                  "https" to "HTTPS এর পূর্ণরূপ HyperText Transfer Protocol Secure।",
                   "url" to "URL এর পূর্ণরূপ Uniform Resource Locator।",
                   "gpu" to "GPU এর পূর্ণরূপ Graphics Processing Unit।",
                   "iot" to "IoT এর পূর্ণরূপ Internet of Things।",
                   "ai" to "AI এর পূর্ণরূপ Artificial Intelligence।",
+                  "lan" to "LAN এর পূর্ণরূপ Local Area Network।",
+                  "wan" to "WAN এর পূর্ণরূপ Wide Area Network।",
+                  "ip" to "IP এর পূর্ণরূপ Internet Protocol।",
+                  "ftp" to "FTP এর পূর্ণরূপ File Transfer Protocol।",
+                  "email" to "Email এর পূর্ণরূপ Electronic Mail।",
+                  "sms" to "SMS এর পূর্ণরূপ Short Message Service।",
                   "নিউটনের প্রথম সূত্র" to "নিউটনের প্রথম সূত্র: বাহ্যিক বল প্রয়োগ না করলে স্থির বস্তু স্থির থাকে এবং চলমান বস্তু সমবেগে সরলরেখায় চলে।",
                   "নিউটনের দ্বিতীয় সূত্র" to "নিউটনের দ্বিতীয় সূত্র: বস্তুর ভরবেগের পরিবর্তনের হার প্রযুক্ত বলের সমানুপাতিক।",
                   "নিউটনের তৃতীয় সূত্র" to "নিউটনের তৃতীয় সূত্র: প্রতিটি ক্রিয়ার সমান ও বিপরীত প্রতিক্রিয়া আছে।",
+                  "মহাকর্ষ" to "মহাকর্ষ হলো দুইটি ভরের মধ্যে বিদ্যমান আকর্ষণ বল।",
+                  "আলোর গতি" to "শূন্য মাধ্যমে আলোর গতি প্রায় ৩ লক্ষ কিলোমিটার প্রতি সেকেন্ড।",
+                  "শব্দের গতি" to "বায়ুতে শব্দের গতি প্রায় ৩৪৩ মিটার প্রতি সেকেন্ড।",
                   "পানির রাসায়নিক সংকেত" to "পানির রাসায়নিক সংকেত H2O।",
                   "কার্বন ডাই অক্সাইডের সংকেত" to "কার্বন ডাই অক্সাইডের রাসায়নিক সংকেত CO2।",
                   "অক্সিজেনের প্রতীক" to "অক্সিজেনের প্রতীক O।",
                   "সোনার প্রতীক" to "সোনার প্রতীক Au।",
-                  "লোহার প্রতীক" to "লোহার প্রতীক Fe।"
+                  "লোহার প্রতীক" to "লোহার প্রতীক Fe।",
+                  "রুপার প্রতীক" to "রুপার প্রতীক Ag।",
+                  "তামার প্রতীক" to "তামার প্রতীক Cu।",
+                  "সোডিয়ামের প্রতীক" to "সোডিয়ামের প্রতীক Na।",
+                  "হাইড্রোজেনের প্রতীক" to "হাইড্রোজেনের প্রতীক H।",
+                  "পাই" to "পাই-এর মান প্রায় ৩.১৪১৫৯।"
               )
 
               private fun normalizeDigits(input: String): String {
@@ -1070,13 +1131,24 @@ jobs:
                   val mathAns = solveMath(lower)
                   if (mathAns != null) return mathAns
 
-                  val bn = queryWikipedia(q, "bn")
+                  val cleanQ = q
+                      .replace("তুমি কি জানো", "")
+                      .replace("তুমি কি জান", "")
+                      .replace("তোমার কি জানা আছে", "")
+                      .replace("আমাকে বলো", "")
+                      .replace("বলো তো", "")
+                      .replace("what do you know about", "")
+                      .replace("tell me about", "")
+                      .replace("do you know", "")
+                      .trim()
+
+                  val bn = queryWikipedia(cleanQ, "bn")
                   if (!bn.isNullOrBlank()) return bn
 
-                  val en = queryWikipedia(q, "en")
+                  val en = queryWikipedia(cleanQ, "en")
                   if (!en.isNullOrBlank()) return en
 
-                  val ddg = queryDuckDuckGo(q)
+                  val ddg = queryDuckDuckGo(cleanQ)
                   if (!ddg.isNullOrBlank()) return ddg
 
                   return "দুঃখিত মালিক, এই প্রশ্নের নির্ভরযোগ্য উত্তর আমি খুঁজে পাইনি।"
@@ -1131,7 +1203,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/8.1")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/9.0")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -1144,18 +1216,16 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/8.1")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/9.0")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
                       if (extract.isNotEmpty()) {
                           val firstSentence = extract.split(". ").firstOrNull() ?: extract
-                          return firstSentence.take(280)
+                          return firstSentence.take(300)
                       }
                       null
-                  } catch (e: Exception) {
-                      null
-                  }
+                  } catch (e: Exception) { null }
               }
 
               private fun queryDuckDuckGo(query: String): String? {
@@ -1168,19 +1238,17 @@ jobs:
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val abstractText = json.optString("AbstractText")
-                      if (abstractText.isNotEmpty()) return abstractText.take(280)
+                      if (abstractText.isNotEmpty()) return abstractText.take(300)
                       val answer = json.optString("Answer")
                       if (answer.isNotEmpty()) return answer
                       val related = json.optJSONArray("RelatedTopics")
                       if (related != null && related.length() > 0) {
                           val first = related.optJSONObject(0)
                           val txt = first?.optString("Text")
-                          if (!txt.isNullOrEmpty()) return txt.take(280)
+                          if (!txt.isNullOrEmpty()) return txt.take(300)
                       }
                       null
-                  } catch (e: Exception) {
-                      null
-                  }
+                  } catch (e: Exception) { null }
               }
           }
           EOF
@@ -1225,6 +1293,17 @@ jobs:
 
               private val mainHandler = Handler(Looper.getMainLooper())
 
+              private val mediaApps = listOf(
+                  "com.facebook.katana",
+                  "com.facebook.lite",
+                  "com.instagram.android",
+                  "com.zhiliaoapp.musically",
+                  "com.ss.android.ugc.trill",
+                  "com.google.android.youtube",
+                  "com.twitter.android",
+                  "com.snapchat.android"
+              )
+
               private val appAliases = mapOf(
                   "youtube" to "com.google.android.youtube",
                   "ইউটিউব" to "com.google.android.youtube",
@@ -1238,6 +1317,8 @@ jobs:
                   "ইমু" to "com.imo.android.imoim",
                   "instagram" to "com.instagram.android",
                   "ইনস্টাগ্রাম" to "com.instagram.android",
+                  "tiktok" to "com.zhiliaoapp.musically",
+                  "টিকটক" to "com.zhiliaoapp.musically",
                   "chrome" to "com.android.chrome",
                   "ক্রোম" to "com.android.chrome",
                   "camera" to "com.android.camera",
@@ -1296,14 +1377,17 @@ jobs:
                       "ছয়" to 6, "সাত" to 7, "আট" to 8, "নয়" to 9, "দশ" to 10,
                       "এগারো" to 11, "বারো" to 12, "তেরো" to 13, "চৌদ্দ" to 14, "পনেরো" to 15,
                       "ষোল" to 16, "সতেরো" to 17, "আঠারো" to 18, "উনিশ" to 19, "বিশ" to 20,
+                      "একুশ" to 21, "বাইশ" to 22, "তেইশ" to 23, "চব্বিশ" to 24, "পঁচিশ" to 25,
+                      "ছাব্বিশ" to 26, "সাতাশ" to 27, "আঠাশ" to 28, "ঊনত্রিশ" to 29, "ত্রিশ" to 30,
                       "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
                       "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10,
                       "eleven" to 11, "twelve" to 12, "thirteen" to 13, "fourteen" to 14, "fifteen" to 15,
-                      "sixteen" to 16, "seventeen" to 17, "eighteen" to 18, "nineteen" to 19, "twenty" to 20
+                      "sixteen" to 16, "seventeen" to 17, "eighteen" to 18, "nineteen" to 19, "twenty" to 20,
+                      "twenty one" to 21, "twenty two" to 22, "twenty three" to 23, "twenty four" to 24, "twenty five" to 25
                   )
                   for (tok in tokens) {
                       val clean = tok.trim()
-                      if (clean.matches(Regex("[0-9]{1,2}"))) {
+                      if (clean.matches(Regex("[0-9]{1,3}"))) {
                           return clean.toIntOrNull()
                       }
                       val mapped = map[clean]
@@ -1384,6 +1468,12 @@ jobs:
                       return CommandResult(txt.take(600), speak = true, showOverlay = true)
                   }
 
+                  if (cmd.contains("আরো নাম্বার") || cmd.contains("আরো নম্বর") ||
+                      cmd.contains("more numbers") || cmd.contains("পরের নাম্বার")) {
+                      ScreenCaptureService.instance?.showMoreNumbers()
+                      return CommandResult("", speak = false, showOverlay = false)
+                  }
+
                   if (cmd.contains("নম্বর বন্ধ") || cmd.contains("নম্বর অফ") ||
                       cmd.contains("হাইড নম্বর") || cmd.contains("hide numbers") ||
                       cmd.contains("নম্বর মুছে")) {
@@ -1395,7 +1485,7 @@ jobs:
                       cmd.contains("নম্বর দাও") || cmd.contains("show numbers") ||
                       cmd.contains("number the screen") || cmd.contains("নম্বর বসাও") ||
                       cmd.contains("নম্বর গুলো দেখাও") || cmd.contains("নম্বর অন")) {
-                      ScreenCaptureService.instance?.showNumbersOnScreen()
+                      ScreenCaptureService.instance?.showNumbersOnScreen(1)
                       return CommandResult("", speak = false, showOverlay = false)
                   }
 
@@ -1547,21 +1637,26 @@ jobs:
                       return controlSettings(cmd)
                   }
 
+                  // ভিডিও কমান্ড - প্রথমে ফোরগ্রাউন্ড অ্যাপ চেক করুন
+                  val videoKeywords = cmd.contains("ভিডিও") || cmd.contains("video") ||
+                      cmd.contains("গান") || cmd.contains("song") || cmd.contains("play") ||
+                      cmd.contains("চালাও") || cmd.contains("চালু কর")
+                  if (videoKeywords) {
+                      val fgPkg = ScreenCaptureService.instance?.getForegroundPackage()
+                      if (fgPkg in mediaApps) {
+                          val svc = ScreenCaptureService.instance
+                          svc?.clickByTextOrPlay()
+                          return CommandResult("", speak = false, showOverlay = false)
+                      }
+                      return CommandResult(playVideo(cmd), speak = false)
+                  }
+
                   val isOpenAppCmd = cmd.contains("ওপেন") || cmd.contains("open") ||
                       cmd.contains("খোলো") || cmd.contains("খুল") || cmd.contains("চালু") ||
                       cmd.contains("যাও") || cmd == "ইউটিউব" || cmd == "youtube"
-                  val isMediaCmd = cmd.contains("ভিডিও") || cmd.contains("video") ||
-                      cmd.contains("গান") || cmd.contains("song") || cmd.contains("play") ||
-                      cmd.contains("চালাও") || cmd.contains("শোনাও")
-                  if (isOpenAppCmd && !isMediaCmd) {
+                  if (isOpenAppCmd) {
                       val opened = openApp(cmd)
                       if (opened.isNotEmpty()) return CommandResult(opened, speak = false)
-                  }
-
-                  if (cmd.contains("ভিডিও") || cmd.contains("video") ||
-                      cmd.contains("ইউটিউব") || cmd.contains("youtube") ||
-                      cmd.contains("গান") || cmd.contains("song") || cmd.contains("play")) {
-                      return CommandResult(playVideo(cmd), speak = false)
                   }
 
                   if (cmd.contains("ভিডিও কল") || cmd.contains("video call") ||
@@ -1614,7 +1709,8 @@ jobs:
                       cmd.contains("কোথায়") || cmd.contains("কখন") || cmd.contains("কত") ||
                       cmd.contains("what") || cmd.contains("who") || cmd.contains("why") ||
                       cmd.contains("how") || cmd.contains("when") || cmd.contains("where") ||
-                      cmd.contains("প্রশ্ন") || cmd.contains("বলো") || cmd.contains("জানা")
+                      cmd.contains("প্রশ্ন") || cmd.contains("বলো") || cmd.contains("জানা") ||
+                      cmd.contains("জানো")
                   if (isQuestion) {
                       val ans = KnowledgeEngine.answer(rawCommand)
                       return CommandResult(ans, speak = true, showOverlay = true)
@@ -1949,7 +2045,7 @@ jobs:
                       .replace("শোনাও", " ").replace("দেখাও", " ")
                       .replace("play", " ").replace("করো", " ")
                       .replace("ওপেন", " ").replace("open", " ")
-                      .replace("খোলো", " ").trim()
+                      .replace("খোলো", " ").replace("চালু কর", " ").trim()
 
                   if (q.isEmpty() || q == "কর" || q == "দাও") {
                       val li = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")
@@ -2112,7 +2208,7 @@ jobs:
                               tts?.language = bn
                           }
                           val attrs = AudioAttributes.Builder()
-                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setUsage(AudioAttributes.USAGE_ASSISTANT)
                               .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                               .build()
                           tts?.setAudioAttributes(attrs)
@@ -2120,7 +2216,6 @@ jobs:
                           speakAndListen("মালিক বলুন")
                       }
                   }
-
                   handler.postDelayed(Runnable { if (!isFinishing) finish() }, 25000)
               }
 
@@ -2374,7 +2469,7 @@ jobs:
                   isListening = false
                   val t = tts ?: run { isSpeaking = false; return }
                   t.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-                  val fallbackMs = (text.length * 85L + 2500L).coerceAtMost(14000L)
+                  val fallbackMs = (text.length * 85L + 3000L).coerceAtMost(15000L)
                   mainHandler.postDelayed(Runnable {
                       if (isSpeaking) {
                           isSpeaking = false
@@ -2387,14 +2482,13 @@ jobs:
                   if (lastSpokenText.isEmpty()) return false
                   if (System.currentTimeMillis() - lastSpokenTime > 5000L) return false
                   val lower = text.lowercase(Locale.getDefault()).trim()
-                  return lower == lastSpokenText || lastSpokenText.contains(lower) && lower.length > 3
+                  return lower == lastSpokenText || (lastSpokenText.contains(lower) && lower.length > 3)
               }
 
               private fun isInCallNow(): Boolean {
                   if (isPhoneCallActive) return true
                   val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                  val mode = am.mode
-                  return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION
+                  return am.mode == AudioManager.MODE_IN_CALL
               }
 
               private fun renewWakeLock() {
@@ -2434,6 +2528,14 @@ jobs:
                       override fun onEndOfSpeech() {}
                       override fun onError(error: Int) {
                           isListening = false
+                          if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                              error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                              // Normal timeout - restart quickly
+                              if (isRunning && !isInCallNow() && !isSpeaking) {
+                                  mainHandler.postDelayed(Runnable { startListening() }, 100)
+                              }
+                              return
+                          }
                           errorCount++
                           if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                               error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
@@ -2447,10 +2549,7 @@ jobs:
                               recreateRecognizer()
                               return
                           }
-                          if (error != SpeechRecognizer.ERROR_NO_MATCH &&
-                              error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                              toggleEnglish = !toggleEnglish
-                          }
+                          toggleEnglish = !toggleEnglish
                           if (isRunning && !isInCallNow() && !isSpeaking) {
                               mainHandler.postDelayed(Runnable { startListening() }, 550L)
                           }
@@ -2462,7 +2561,7 @@ jobs:
                               ?.firstOrNull() ?: ""
                           if (text.isNotEmpty() && !isSelfEcho(text)) {
                               val lower = text.lowercase(Locale.getDefault()).trim()
-                              val wakeRegex = Regex("(সেরু|শেরু|seru|seeru|সেল|sale)")
+                              val wakeRegex = Regex("(সেরু|শেরু|seru|seeru|সেল|sale|সেলু|sero)")
                               if (wakeRegex.containsMatchIn(lower)) {
                                   val residual = lower.replace(wakeRegex, " ")
                                       .replace(Regex("[।,.!?\\s]+"), " ").trim()
@@ -2506,7 +2605,7 @@ jobs:
                           renewWakeLock()
                           toggleEnglish = !toggleEnglish
                           if (isRunning && !isInCallNow() && !isSpeaking) {
-                              mainHandler.postDelayed(Runnable { startListening() }, 450L)
+                              mainHandler.postDelayed(Runnable { startListening() }, 150L)
                           }
                       }
                       override fun onPartialResults(partialResults: Bundle?) {}
@@ -2522,11 +2621,12 @@ jobs:
                               isListening = false
                           } else if (!isSpeaking && !isRecreating) {
                               val now = System.currentTimeMillis()
-                              if (isListening && now - lastListenStart > 15000L) {
+                              if (isListening && now - lastListenStart > 25000L) {
+                                  // Only cancel if truly stuck (25s+) - not on normal timeout
                                   isListening = false
                                   try { speechRecognizer.cancel() } catch (_: Exception) {}
                                   if (errorCount >= 2) recreateRecognizer()
-                                  else mainHandler.postDelayed(Runnable { startListening() }, 400L)
+                                  else mainHandler.postDelayed(Runnable { startListening() }, 300L)
                               } else if (!isListening) {
                                   startListening()
                               }
@@ -2551,7 +2651,7 @@ jobs:
                               tts?.language = bn
                           }
                           val attrs = AudioAttributes.Builder()
-                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setUsage(AudioAttributes.USAGE_ASSISTANT)
                               .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                               .build()
                           tts?.setAudioAttributes(attrs)
@@ -2561,14 +2661,14 @@ jobs:
                                   isSpeaking = false
                                   mainHandler.postDelayed(Runnable {
                                       if (isRunning && !isInCallNow()) startListening()
-                                  }, 350L)
+                                  }, 300L)
                               }
                               @Deprecated("Deprecated in Java")
                               override fun onError(utteranceId: String?) {
                                   isSpeaking = false
                                   mainHandler.postDelayed(Runnable {
                                       if (isRunning && !isInCallNow()) startListening()
-                                  }, 350L)
+                                  }, 300L)
                               }
                           })
                       } else {
@@ -2577,7 +2677,7 @@ jobs:
                   }
 
                   createNotificationChannel()
-                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access একটানা শুনছে..."))
+                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ৯.০ শুনছে..."))
 
                   val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                   if (Build.VERSION.SDK_INT >= 33) {
@@ -2607,9 +2707,9 @@ jobs:
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 5000L)
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 2500L)
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 8000L)
+                  intent.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 60000L)
+                  intent.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 30000L)
+                  intent.putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 15000L)
                   try {
                       speechRecognizer.startListening(intent)
                   } catch (e: Exception) {
@@ -2643,7 +2743,7 @@ jobs:
                       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                   )
                   return NotificationCompat.Builder(this, CHANNEL_ID)
-                      .setContentTitle("সেরু Voice Access চালু আছে")
+                      .setContentTitle("সেরু Voice Access ৯.০ চালু")
                       .setContentText(text)
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentIntent(openPending)
@@ -2752,7 +2852,7 @@ jobs:
                               tts.language = bn
                           }
                           val attrs = AudioAttributes.Builder()
-                              .setUsage(AudioAttributes.USAGE_MEDIA)
+                              .setUsage(AudioAttributes.USAGE_ASSISTANT)
                               .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                               .build()
                           tts.setAudioAttributes(attrs)
@@ -2769,15 +2869,7 @@ jobs:
                       override fun onRmsChanged(rmsdB: Float) {}
                       override fun onBufferReceived(buffer: ByteArray?) {}
                       override fun onEndOfSpeech() { tvStatus.text = "প্রসেস হচ্ছে..." }
-                      override fun onError(error: Int) {
-                          isListening = false
-                          tvStatus.text = "ত্রুটি ($error)"
-                          if (error == SpeechRecognizer.ERROR_CLIENT ||
-                              error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                              try { speechRecognizer.destroy() } catch (_: Exception) {}
-                              speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
-                          }
-                      }
+                      override fun onError(error: Int) { isListening = false; tvStatus.text = "ত্রুটি ($error)" }
                       override fun onResults(results: Bundle?) {
                           isListening = false
                           val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
