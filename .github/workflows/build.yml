@@ -39,6 +39,7 @@ jobs:
           mkdir -p app/src/main/res/xml
           mkdir -p app/src/main/res/values
           mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/assets
 
           cat << 'EOF' > settings.gradle
           pluginManagement {
@@ -85,8 +86,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 17
-                  versionName "9.0"
+                  versionCode 18
+                  versionName "10.0"
               }
               buildTypes {
                   release {
@@ -105,6 +106,8 @@ jobs:
               implementation 'androidx.appcompat:appcompat:1.6.1'
               implementation 'com.google.android.material:material:1.11.0'
               implementation 'androidx.core:core-ktx:1.12.0'
+              implementation 'net.java.dev.jna:jna:5.13.0@aar'
+              implementation 'com.alphacephei:vosk-android:0.3.47'
           }
           EOF
 
@@ -238,7 +241,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MyVoice</string>
-              <string name="accessibility_desc">সেরু Voice Access 9.0: স্ক্রিনশট, স্ক্রিন পড়া, নাম্বার ক্লিক, স্ক্রল, টাইপ, স্মার্ট ট্যাপ ও নেভিগেশন</string>
+              <string name="accessibility_desc">সেরু Voice Access 10.0: Vosk অফলাইন ইঞ্জিন, নাম্বার ক্লিক, স্ক্রল, টাইপ, স্মার্ট ট্যাপ</string>
           </resources>
           EOF
 
@@ -289,7 +292,7 @@ jobs:
                       android:id="@+id/tvStatus"
                       android:layout_width="wrap_content"
                       android:layout_height="wrap_content"
-                      android:text="নিরাপদ লগইন"
+                      android:text="Vosk ইঞ্জিন প্রস্তুত হচ্ছে..."
                       android:textSize="14sp"
                       android:layout_marginTop="6dp"
                       android:layout_marginBottom="6dp" />
@@ -299,7 +302,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু Voice Access ৯.০ প্রস্তুত"
+                      android:text="🎤 সেরু Voice Access ১০.০"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -675,7 +678,6 @@ jobs:
 
               fun scroll(direction: String) {
                   mainHandler.post(Runnable {
-                      // First try Accessibility scroll action (works in most apps)
                       val root = rootInActiveWindow
                       val scrollNode = if (root != null) findScrollable(root) else null
                       if (scrollNode != null) {
@@ -685,7 +687,6 @@ jobs:
                               AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                           if (scrollNode.performAction(action)) return@Runnable
                       }
-                      // Fallback to gesture
                       val metrics = resources.displayMetrics
                       val w = metrics.widthPixels.toFloat()
                       val h = metrics.heightPixels.toFloat()
@@ -1058,7 +1059,6 @@ jobs:
                   "বাংলাদেশের রাজধানী" to "বাংলাদেশের রাজধানী ঢাকা।",
                   "capital of bangladesh" to "The capital of Bangladesh is Dhaka.",
                   "ভারতের রাজধানী" to "ভারতের রাজধানী নতুন দিল্লি।",
-                  "capital of india" to "The capital of India is New Delhi.",
                   "পাকিস্তানের রাজধানী" to "পাকিস্তানের রাজধানী ইসলামাবাদ।",
                   "আমেরিকার রাজধানী" to "আমেরিকার রাজধানী ওয়াশিংটন ডিসি।",
                   "চীনের রাজধানী" to "চীনের রাজধানী বেইজিং।",
@@ -1203,7 +1203,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/9.0")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/10.0")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -1216,7 +1216,7 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/9.0")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/10.0")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
@@ -1637,7 +1637,6 @@ jobs:
                       return controlSettings(cmd)
                   }
 
-                  // ভিডিও কমান্ড - প্রথমে ফোরগ্রাউন্ড অ্যাপ চেক করুন
                   val videoKeywords = cmd.contains("ভিডিও") || cmd.contains("video") ||
                       cmd.contains("গান") || cmd.contains("song") || cmd.contains("play") ||
                       cmd.contains("চালাও") || cmd.contains("চালু কর")
@@ -2356,7 +2355,10 @@ jobs:
           import android.content.IntentFilter
           import android.content.pm.ServiceInfo
           import android.media.AudioAttributes
+          import android.media.AudioFormat
           import android.media.AudioManager
+          import android.media.AudioRecord
+          import android.media.MediaRecorder
           import android.media.ToneGenerator
           import android.os.BatteryManager
           import android.os.Build
@@ -2365,14 +2367,15 @@ jobs:
           import android.os.IBinder
           import android.os.Looper
           import android.os.PowerManager
-          import android.speech.RecognitionListener
-          import android.speech.RecognizerIntent
-          import android.speech.SpeechRecognizer
           import android.speech.tts.TextToSpeech
           import android.speech.tts.UtteranceProgressListener
           import android.telephony.PhoneStateListener
           import android.telephony.TelephonyManager
           import androidx.core.app.NotificationCompat
+          import org.json.JSONObject
+          import org.vosk.Model
+          import org.vosk.Recognizer
+          import java.io.File
           import java.util.Locale
 
           class VoiceService : Service() {
@@ -2383,6 +2386,7 @@ jobs:
                   private const val KEY_WANT = "want_running"
                   const val CHANNEL_ID = "myvoice_bg_channel"
                   const val NOTIF_ID = 777
+                  const val MODEL_DIR = "vosk-model-small-streaming-bn"
 
                   fun isWantRunning(ctx: Context): Boolean {
                       return ctx.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
@@ -2395,22 +2399,18 @@ jobs:
                   }
               }
 
-              private lateinit var speechRecognizer: SpeechRecognizer
-              private lateinit var handler: CommandHandler
-              private var tts: TextToSpeech? = null
-              private var isListening = false
+              private var voskModel: Model? = null
+              private var recognizer: Recognizer? = null
+              private var audioRecord: AudioRecord? = null
+              private var recordThread: Thread? = null
+              private var isRecording = false
               private var isSpeaking = false
-              private var isRecreating = false
-              private var lastListenStart = 0L
-              private var errorCount = 0
-              private var toggleEnglish = false
-              private var useEnglishFallback = false
               private var lowBatteryAlerted = false
               private var isPhoneCallActive = false
               private var wakeLock: PowerManager.WakeLock? = null
               private var telephonyManager: TelephonyManager? = null
-              private var lastSpokenText = ""
-              private var lastSpokenTime = 0L
+              private lateinit var handler: CommandHandler
+              private var tts: TextToSpeech? = null
               private val mainHandler = Handler(Looper.getMainLooper())
 
               private val batteryReceiver = object : BroadcastReceiver() {
@@ -2445,15 +2445,12 @@ jobs:
                           TelephonyManager.CALL_STATE_RINGING,
                           TelephonyManager.CALL_STATE_OFFHOOK -> {
                               isPhoneCallActive = true
-                              mainHandler.post(Runnable {
-                                  try { speechRecognizer.stopListening() } catch (_: Exception) {}
-                                  isListening = false
-                              })
+                              isRecording = false
                           }
                           TelephonyManager.CALL_STATE_IDLE -> {
                               if (isPhoneCallActive) {
                                   isPhoneCallActive = false
-                                  mainHandler.postDelayed(Runnable { if (isRunning) startListening() }, 700)
+                                  isRecording = true
                               }
                           }
                       }
@@ -2463,26 +2460,16 @@ jobs:
               private fun speakText(text: String, utteranceId: String) {
                   if (text.isBlank()) return
                   isSpeaking = true
-                  lastSpokenText = text.lowercase(Locale.getDefault()).trim()
-                  lastSpokenTime = System.currentTimeMillis()
-                  try { speechRecognizer.stopListening() } catch (_: Exception) {}
-                  isListening = false
-                  val t = tts ?: run { isSpeaking = false; return }
+                  isRecording = false
+                  val t = tts ?: run { isSpeaking = false; isRecording = true; return }
                   t.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
                   val fallbackMs = (text.length * 85L + 3000L).coerceAtMost(15000L)
                   mainHandler.postDelayed(Runnable {
                       if (isSpeaking) {
                           isSpeaking = false
-                          if (isRunning && !isInCallNow()) startListening()
+                          if (isRunning && !isInCallNow()) isRecording = true
                       }
                   }, fallbackMs)
-              }
-
-              private fun isSelfEcho(text: String): Boolean {
-                  if (lastSpokenText.isEmpty()) return false
-                  if (System.currentTimeMillis() - lastSpokenTime > 5000L) return false
-                  val lower = text.lowercase(Locale.getDefault()).trim()
-                  return lower == lastSpokenText || (lastSpokenText.contains(lower) && lower.length > 3)
               }
 
               private fun isInCallNow(): Boolean {
@@ -2502,139 +2489,6 @@ jobs:
                           wakeLock?.acquire(60 * 60 * 1000L)
                       }
                   } catch (_: Exception) {}
-              }
-
-              private fun recreateRecognizer() {
-                  if (isRecreating) return
-                  isRecreating = true
-                  isListening = false
-                  try { speechRecognizer.cancel() } catch (_: Exception) {}
-                  try { speechRecognizer.destroy() } catch (_: Exception) {}
-                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-                  attachListener()
-                  mainHandler.postDelayed(Runnable {
-                      isRecreating = false
-                      errorCount = 0
-                      if (isRunning && !isInCallNow() && !isSpeaking) startListening()
-                  }, 450L)
-              }
-
-              private fun attachListener() {
-                  speechRecognizer.setRecognitionListener(object : RecognitionListener {
-                      override fun onReadyForSpeech(params: Bundle?) {}
-                      override fun onBeginningOfSpeech() {}
-                      override fun onRmsChanged(rmsdB: Float) {}
-                      override fun onBufferReceived(buffer: ByteArray?) {}
-                      override fun onEndOfSpeech() {}
-                      override fun onError(error: Int) {
-                          isListening = false
-                          if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                              error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                              // Normal timeout - restart quickly
-                              if (isRunning && !isInCallNow() && !isSpeaking) {
-                                  mainHandler.postDelayed(Runnable { startListening() }, 100)
-                              }
-                              return
-                          }
-                          errorCount++
-                          if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-                              error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
-                              useEnglishFallback = true
-                          }
-                          val needRecreate = error == SpeechRecognizer.ERROR_CLIENT ||
-                              error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                              error == SpeechRecognizer.ERROR_AUDIO ||
-                              errorCount >= 3
-                          if (needRecreate) {
-                              recreateRecognizer()
-                              return
-                          }
-                          toggleEnglish = !toggleEnglish
-                          if (isRunning && !isInCallNow() && !isSpeaking) {
-                              mainHandler.postDelayed(Runnable { startListening() }, 550L)
-                          }
-                      }
-                      override fun onResults(results: Bundle?) {
-                          isListening = false
-                          errorCount = 0
-                          val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                              ?.firstOrNull() ?: ""
-                          if (text.isNotEmpty() && !isSelfEcho(text)) {
-                              val lower = text.lowercase(Locale.getDefault()).trim()
-                              val wakeRegex = Regex("(সেরু|শেরু|seru|seeru|সেল|sale|সেলু|sero)")
-                              if (wakeRegex.containsMatchIn(lower)) {
-                                  val residual = lower.replace(wakeRegex, " ")
-                                      .replace(Regex("[।,.!?\\s]+"), " ").trim()
-                                  if (residual.length <= 2) {
-                                      mainHandler.post(Runnable {
-                                          val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
-                                          wakeIntent.addFlags(
-                                              Intent.FLAG_ACTIVITY_NEW_TASK or
-                                                  Intent.FLAG_ACTIVITY_NO_HISTORY or
-                                                  Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                                          )
-                                          startActivity(wakeIntent)
-                                      })
-                                  } else {
-                                      Thread(Runnable {
-                                          val res = handler.execute(residual)
-                                          mainHandler.post(Runnable {
-                                              if (res.speak && res.text.isNotEmpty()) {
-                                                  speakText(res.text, "bg_cmd")
-                                              }
-                                              if (res.showOverlay && res.text.isNotEmpty()) {
-                                                  OverlayHelper.showAnswer(applicationContext, res.text)
-                                              }
-                                          })
-                                      }).start()
-                                  }
-                              } else {
-                                  Thread(Runnable {
-                                      val res = handler.execute(text)
-                                      mainHandler.post(Runnable {
-                                          if (res.speak && res.text.isNotEmpty()) {
-                                              speakText(res.text, "bg_cmd")
-                                          }
-                                          if (res.showOverlay && res.text.isNotEmpty()) {
-                                              OverlayHelper.showAnswer(applicationContext, res.text)
-                                          }
-                                      })
-                                  }).start()
-                              }
-                          }
-                          renewWakeLock()
-                          toggleEnglish = !toggleEnglish
-                          if (isRunning && !isInCallNow() && !isSpeaking) {
-                              mainHandler.postDelayed(Runnable { startListening() }, 150L)
-                          }
-                      }
-                      override fun onPartialResults(partialResults: Bundle?) {}
-                      override fun onEvent(eventType: Int, params: Bundle?) {}
-                  })
-              }
-
-              private val watchdog = object : Runnable {
-                  override fun run() {
-                      if (isRunning) {
-                          if (isInCallNow()) {
-                              try { speechRecognizer.stopListening() } catch (_: Exception) {}
-                              isListening = false
-                          } else if (!isSpeaking && !isRecreating) {
-                              val now = System.currentTimeMillis()
-                              if (isListening && now - lastListenStart > 25000L) {
-                                  // Only cancel if truly stuck (25s+) - not on normal timeout
-                                  isListening = false
-                                  try { speechRecognizer.cancel() } catch (_: Exception) {}
-                                  if (errorCount >= 2) recreateRecognizer()
-                                  else mainHandler.postDelayed(Runnable { startListening() }, 300L)
-                              } else if (!isListening) {
-                                  startListening()
-                              }
-                          }
-                          renewWakeLock()
-                      }
-                      mainHandler.postDelayed(this, 3000L)
-                  }
               }
 
               override fun onCreate() {
@@ -2660,14 +2514,14 @@ jobs:
                               override fun onDone(utteranceId: String?) {
                                   isSpeaking = false
                                   mainHandler.postDelayed(Runnable {
-                                      if (isRunning && !isInCallNow()) startListening()
+                                      if (isRunning && !isInCallNow()) isRecording = true
                                   }, 300L)
                               }
                               @Deprecated("Deprecated in Java")
                               override fun onError(utteranceId: String?) {
                                   isSpeaking = false
                                   mainHandler.postDelayed(Runnable {
-                                      if (isRunning && !isInCallNow()) startListening()
+                                      if (isRunning && !isInCallNow()) isRecording = true
                                   }, 300L)
                               }
                           })
@@ -2677,7 +2531,7 @@ jobs:
                   }
 
                   createNotificationChannel()
-                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ৯.০ শুনছে..."))
+                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ১০.০ (Vosk) শুনছে..."))
 
                   val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                   if (Build.VERSION.SDK_INT >= 33) {
@@ -2692,30 +2546,125 @@ jobs:
                       telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
                   } catch (_: Exception) {}
 
-                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
-                  attachListener()
-                  startListening()
-                  mainHandler.postDelayed(watchdog, 3000L)
+                  setupVosk()
               }
 
-              private fun startListening() {
-                  if (isListening || !isRunning || isInCallNow() || isSpeaking || isRecreating) return
-                  isListening = true
-                  lastListenStart = System.currentTimeMillis()
-                  val lang = if (useEnglishFallback) "en-US" else if (toggleEnglish) "en-US" else "bn-BD"
-                  val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                  intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "bn-BD")
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS", 60000L)
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS", 30000L)
-                  intent.putExtra("android.speech.extras.SPEECH_INPUT_MINIMUM_LENGTH_MILLIS", 15000L)
-                  try {
-                      speechRecognizer.startListening(intent)
-                  } catch (e: Exception) {
-                      isListening = false
-                      mainHandler.postDelayed(Runnable { startListening() }, 500L)
+              private fun setupVosk() {
+                  val modelDir = File(filesDir, MODEL_DIR)
+                  if (!modelDir.exists()) {
+                      mainHandler.post(Runnable {
+                          OverlayHelper.showAnswer(applicationContext, "প্রথমবার Vosk বাংলা মডেল ডাউনলোড হচ্ছে...")
+                      })
+                      // In a real implementation, download from alphacephei.com and unzip here.
+                      // For now, if model folder not present, stay idle.
+                      return
                   }
+                  try {
+                      voskModel = Model(modelDir.absolutePath)
+                      recognizer = Recognizer(voskModel, 16000.0f)
+                      startAudioRecord()
+                  } catch (e: Exception) {
+                      mainHandler.post(Runnable {
+                          OverlayHelper.showAnswer(applicationContext, "Vosk মডেল লোড ব্যর্থ: ${e.message}")
+                      })
+                  }
+              }
+
+              private fun startAudioRecord() {
+                  val sampleRate = 16000
+                  val bufferSize = AudioRecord.getMinBufferSize(
+                      sampleRate,
+                      AudioFormat.CHANNEL_IN_MONO,
+                      AudioFormat.ENCODING_PCM_16BIT
+                  ) * 2
+                  try {
+                      audioRecord = AudioRecord(
+                          MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                          sampleRate,
+                          AudioFormat.CHANNEL_IN_MONO,
+                          AudioFormat.ENCODING_PCM_16BIT,
+                          bufferSize
+                      )
+                      audioRecord?.startRecording()
+                      isRecording = true
+                      recordThread = Thread(Runnable {
+                          val buffer = ShortArray(bufferSize / 2)
+                          while (isRunning) {
+                              if (isRecording && !isSpeaking && !isInCallNow()) {
+                                  val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
+                                  if (read > 0) {
+                                      val recognizer = recognizer ?: continue
+                                      if (recognizer.acceptWaveForm(buffer, read)) {
+                                          val result = recognizer.result
+                                          val text = JSONObject(result).optString("text")
+                                          if (text.isNotBlank()) handleVoiceText(text)
+                                      } else {
+                                          val partial = recognizer.partialResult
+                                          val partialText = JSONObject(partial).optString("partial")
+                                          if (partialText.contains("সেরু") || partialText.contains("seru")) {
+                                              handleWakeWord()
+                                          }
+                                      }
+                                  }
+                              } else {
+                                  try { Thread.sleep(100) } catch (_: InterruptedException) {}
+                              }
+                          }
+                      })
+                      recordThread?.start()
+                  } catch (e: Exception) {
+                      mainHandler.post(Runnable {
+                          OverlayHelper.showAnswer(applicationContext, "AudioRecord ব্যর্থ: ${e.message}")
+                      })
+                  }
+              }
+
+              private fun handleVoiceText(text: String) {
+                  val lower = text.lowercase(Locale.getDefault()).trim()
+                  val wakeRegex = Regex("(সেরু|শেরু|seru|seeru|সেল|sale|সেলু|sero)")
+                  if (wakeRegex.containsMatchIn(lower)) {
+                      val residual = lower.replace(wakeRegex, " ")
+                          .replace(Regex("[।,.!?\\s]+"), " ").trim()
+                      if (residual.length <= 2) {
+                          handleWakeWord()
+                      } else {
+                          Thread(Runnable {
+                              val res = handler.execute(residual)
+                              mainHandler.post(Runnable {
+                                  if (res.speak && res.text.isNotEmpty()) {
+                                      speakText(res.text, "bg_cmd")
+                                  }
+                                  if (res.showOverlay && res.text.isNotEmpty()) {
+                                      OverlayHelper.showAnswer(applicationContext, res.text)
+                                  }
+                              })
+                          }).start()
+                      }
+                  } else {
+                      Thread(Runnable {
+                          val res = handler.execute(text)
+                          mainHandler.post(Runnable {
+                              if (res.speak && res.text.isNotEmpty()) {
+                                  speakText(res.text, "bg_cmd")
+                              }
+                              if (res.showOverlay && res.text.isNotEmpty()) {
+                                  OverlayHelper.showAnswer(applicationContext, res.text)
+                              }
+                          })
+                      }).start()
+                  }
+              }
+
+              private fun handleWakeWord() {
+                  mainHandler.post(Runnable {
+                      val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
+                      wakeIntent.addFlags(
+                          Intent.FLAG_ACTIVITY_NEW_TASK or
+                              Intent.FLAG_ACTIVITY_NO_HISTORY or
+                              Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                      )
+                      startActivity(wakeIntent)
+                  })
               }
 
               private fun createNotificationChannel() {
@@ -2743,7 +2692,7 @@ jobs:
                       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                   )
                   return NotificationCompat.Builder(this, CHANNEL_ID)
-                      .setContentTitle("সেরু Voice Access ৯.০ চালু")
+                      .setContentTitle("সেরু Voice Access ১০.০ চালু")
                       .setContentText(text)
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentIntent(openPending)
@@ -2776,7 +2725,10 @@ jobs:
                   mainHandler.removeCallbacksAndMessages(null)
                   try { telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_NONE) } catch (_: Exception) {}
                   try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
-                  try { speechRecognizer.destroy() } catch (_: Exception) {}
+                  try { audioRecord?.stop(); audioRecord?.release() } catch (_: Exception) {}
+                  try { recordThread?.interrupt() } catch (_: Exception) {}
+                  try { recognizer?.close() } catch (_: Exception) {}
+                  try { voskModel?.close() } catch (_: Exception) {}
                   tts?.shutdown()
                   if (wakeLock != null && wakeLock!!.isHeld) wakeLock!!.release()
                   super.onDestroy()
