@@ -85,8 +85,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 15
-                  versionName "8.0"
+                  versionCode 16
+                  versionName "8.1"
               }
               buildTypes {
                   release {
@@ -298,7 +298,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু Voice Access ৮.০ প্রস্তুত"
+                      android:text="🎤 সেরু Voice Access ৮.১ প্রস্তুত"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -578,6 +578,8 @@ jobs:
           import android.accessibilityservice.AccessibilityService
           import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
           import android.accessibilityservice.GestureDescription
+          import android.content.Context
+          import android.content.Intent
           import android.graphics.Bitmap
           import android.graphics.Path
           import android.graphics.Rect
@@ -617,7 +619,7 @@ jobs:
                   val checker = object : Runnable {
                       override fun run() {
                           try {
-                              if (VoiceService.wantRunning && !VoiceService.isRunning) {
+                              if (VoiceService.isWantRunning(applicationContext) && !VoiceService.isRunning) {
                                   val intent = Intent(applicationContext, VoiceService::class.java)
                                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                       startForegroundService(intent)
@@ -629,7 +631,7 @@ jobs:
                           mainHandler.postDelayed(this, 8000L)
                       }
                   }
-                  mainHandler.postDelayed(checker, 8000L)
+                  mainHandler.postDelayed(checker, 5000L)
               }
 
               override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -1129,7 +1131,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/8.0")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/8.1")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -1142,7 +1144,7 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/8.0")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/8.1")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
@@ -1368,7 +1370,6 @@ jobs:
               fun execute(rawCommand: String): CommandResult {
                   val cmd = normalize(rawCommand)
 
-                  // স্ক্রিন পড়ে শোনাও
                   if (cmd.contains("পড়ে শোনাও") || cmd.contains("পড়ে শুনাও") ||
                       cmd.contains("কি লেখা আছে") || cmd.contains("কী লেখা আছে") ||
                       cmd.contains("স্ক্রিন পড়ো") || cmd.contains("স্ক্রিন পড়") ||
@@ -1383,7 +1384,6 @@ jobs:
                       return CommandResult(txt.take(600), speak = true, showOverlay = true)
                   }
 
-                  // নাম্বার বন্ধ করো
                   if (cmd.contains("নম্বর বন্ধ") || cmd.contains("নম্বর অফ") ||
                       cmd.contains("হাইড নম্বর") || cmd.contains("hide numbers") ||
                       cmd.contains("নম্বর মুছে")) {
@@ -1391,7 +1391,6 @@ jobs:
                       return CommandResult("", speak = false, showOverlay = false)
                   }
 
-                  // নাম্বার দেখাও (Google Voice Access স্টাইল)
                   if (cmd.contains("নম্বর দেখাও") || cmd.contains("নম্বরস") ||
                       cmd.contains("নম্বর দাও") || cmd.contains("show numbers") ||
                       cmd.contains("number the screen") || cmd.contains("নম্বর বসাও") ||
@@ -1400,7 +1399,6 @@ jobs:
                       return CommandResult("", speak = false, showOverlay = false)
                   }
 
-                  // নাম্বার ধরে ক্লিক (টাচ ১ / ওপেন ২ / ৩)
                   val wantsNumberClick = cmd.contains("ক্লিক") || cmd.contains("চাপ") ||
                       cmd.contains("টিপ") || cmd.contains("টাচ") || cmd.contains("ট্যাপ") ||
                       cmd.contains("tap") || cmd.contains("touch") || cmd.contains("click") ||
@@ -1418,7 +1416,6 @@ jobs:
                       }
                   }
 
-                  // টেক্সট ডিলিট
                   if (cmd.contains("ডিলিট") || cmd.contains("মুছে ফেল") ||
                       cmd.contains("ক্লিয়ার কর") || cmd.contains("clear text") ||
                       cmd.contains("delete text")) {
@@ -1426,7 +1423,6 @@ jobs:
                       return CommandResult("", speak = false, showOverlay = false)
                   }
 
-                  // PIN পরিবর্তন
                   if (cmd.contains("পিন পরিবর্তন") || cmd.contains("পাসওয়ার্ড পরিবর্তন") ||
                       cmd.contains("পাসওয়ার্ড চেঞ্জ") || cmd.contains("change pin") ||
                       cmd.contains("change password") || cmd.contains("পিন চেঞ্জ")) {
@@ -1436,20 +1432,17 @@ jobs:
                       return CommandResult("পাসওয়ার্ড পরিবর্তনের স্ক্রিন খোলা হলো", speak = true, showOverlay = true)
                   }
 
-                  // টাইপিং
                   if (cmd.startsWith("টাইপ") || cmd.startsWith("type ") ||
                       cmd.contains("লিখে দাও") || cmd.contains("টাইপ করো") || cmd.contains("লিখো")) {
                       return typeCmd(cmd)
                   }
 
-                  // লক স্ক্রিন
                   if (cmd.contains("lock screen") || cmd.contains("lock the phone") ||
                       cmd.contains("lock phone") || (cmd.contains("লক") && (cmd.contains("ফোন") || cmd.contains("স্ক্রিন"))) ||
                       cmd.contains("স্ক্রিন লক")) {
                       return lockScreen()
                   }
 
-                  // চলমান/সাম্প্রতিক অ্যাপ
                   val asksRunningApps = cmd.contains("কি কি অ্যাপ") || cmd.contains("কোন অ্যাপ") ||
                       cmd.contains("রানিং অ্যাপ") || cmd.contains("running app") ||
                       cmd.contains("which app") || cmd.contains("what app") ||
@@ -1484,7 +1477,6 @@ jobs:
                       return CommandResult(batteryStatus(), speak = true, showOverlay = true)
                   }
 
-                  // দিকভিত্তিক ও স্ক্রল
                   if (cmd.contains("স্ক্রল") || cmd.contains("scroll") ||
                       cmd.contains("টানো") || cmd.contains("swipe") ||
                       cmd.contains("উপরের দিকে") || cmd.contains("নিচের দিকে") ||
@@ -1493,7 +1485,6 @@ jobs:
                       return scrollCmd(cmd)
                   }
 
-                  // নেভিগেশন গ্লোবাল
                   if (cmd.contains("হোম স্ক্রিন") || cmd.contains("হোমে যাও") ||
                       cmd.contains("home screen") || cmd == "home" || cmd == "হোম") {
                       return globalSilent(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -1514,7 +1505,6 @@ jobs:
                       return globalSilent(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
                   }
 
-                  // স্মার্ট ট্যাপ / ক্লিক
                   if (cmd.contains("টিপ") || cmd.contains("চাপ") || cmd.contains("ক্লিক") ||
                       cmd.contains("টাচ") || cmd.contains("tap") || cmd.contains("click") ||
                       cmd.contains("press") || cmd.contains("ক্রস") || cmd.contains("টিক") ||
@@ -1524,7 +1514,6 @@ jobs:
                       return tapCmd(cmd)
                   }
 
-                  // টর্চ ও স্ক্রিনশট
                   if (cmd.contains("টর্চ") || cmd.contains("torch") ||
                       cmd.contains("ফ্ল্যাশ") || cmd.contains("flash") ||
                       cmd.contains("লাইট") || cmd.contains("light")) {
@@ -1534,7 +1523,6 @@ jobs:
                       return CommandResult(screenshot(), speak = false)
                   }
 
-                  // ভলিউম
                   if (cmd.contains("ভলিউম") || cmd.contains("volume") ||
                       cmd.contains("মিউট") || cmd.contains("mute") ||
                       cmd.contains("সাইলেন্ট") || cmd.contains("silent") ||
@@ -1543,7 +1531,6 @@ jobs:
                       return volumeAndRinger(cmd)
                   }
 
-                  // সিস্টেম সেটিংস ও ওয়াইফাই/ব্লুটুথ অন-অফ
                   if (cmd.contains("ব্রাইটনেস") || cmd.contains("brightness") ||
                       cmd.contains("রোটেশন") || cmd.contains("rotation") ||
                       cmd.contains("dnd") || cmd.contains("disturb") ||
@@ -1560,7 +1547,6 @@ jobs:
                       return controlSettings(cmd)
                   }
 
-                  // অ্যাপ ওপেন (ইউটিউব ওপেন করো সহ)
                   val isOpenAppCmd = cmd.contains("ওপেন") || cmd.contains("open") ||
                       cmd.contains("খোলো") || cmd.contains("খুল") || cmd.contains("চালু") ||
                       cmd.contains("যাও") || cmd == "ইউটিউব" || cmd == "youtube"
@@ -2140,20 +2126,14 @@ jobs:
 
               private fun speakAndListen(text: String) {
                   tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wake")
-                  handler.postDelayed(Runnable { startListening() }, 700)
+                  handler.postDelayed(Runnable { startListening() }, 800)
               }
 
               private fun startListening() {
                   if (isListening) return
                   isListening = true
                   try { recognizer?.destroy() } catch (_: Exception) {}
-                  recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                      SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-                  ) {
-                      SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                  } else {
-                      SpeechRecognizer.createSpeechRecognizer(this)
-                  }
+                  recognizer = SpeechRecognizer.createSpeechRecognizer(this)
                   recognizer?.setRecognitionListener(object : RecognitionListener {
                       override fun onReadyForSpeech(p: Bundle?) {}
                       override fun onBeginningOfSpeech() {}
@@ -2304,9 +2284,20 @@ jobs:
 
               companion object {
                   var isRunning = false
-                  var wantRunning = false
+                  private const val STATE_PREFS = "myvoice_state"
+                  private const val KEY_WANT = "want_running"
                   const val CHANNEL_ID = "myvoice_bg_channel"
                   const val NOTIF_ID = 777
+
+                  fun isWantRunning(ctx: Context): Boolean {
+                      return ctx.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                          .getBoolean(KEY_WANT, false)
+                  }
+
+                  fun setWantRunning(ctx: Context, value: Boolean) {
+                      ctx.applicationContext.getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE)
+                          .edit().putBoolean(KEY_WANT, value).apply()
+                  }
               }
 
               private lateinit var speechRecognizer: SpeechRecognizer
@@ -2314,12 +2305,17 @@ jobs:
               private var tts: TextToSpeech? = null
               private var isListening = false
               private var isSpeaking = false
+              private var isRecreating = false
               private var lastListenStart = 0L
+              private var errorCount = 0
+              private var toggleEnglish = false
               private var useEnglishFallback = false
               private var lowBatteryAlerted = false
               private var isPhoneCallActive = false
               private var wakeLock: PowerManager.WakeLock? = null
               private var telephonyManager: TelephonyManager? = null
+              private var lastSpokenText = ""
+              private var lastSpokenTime = 0L
               private val mainHandler = Handler(Looper.getMainLooper())
 
               private val batteryReceiver = object : BroadcastReceiver() {
@@ -2372,6 +2368,8 @@ jobs:
               private fun speakText(text: String, utteranceId: String) {
                   if (text.isBlank()) return
                   isSpeaking = true
+                  lastSpokenText = text.lowercase(Locale.getDefault()).trim()
+                  lastSpokenTime = System.currentTimeMillis()
                   try { speechRecognizer.stopListening() } catch (_: Exception) {}
                   isListening = false
                   val t = tts ?: run { isSpeaking = false; return }
@@ -2383,6 +2381,13 @@ jobs:
                           if (isRunning && !isInCallNow()) startListening()
                       }
                   }, fallbackMs)
+              }
+
+              private fun isSelfEcho(text: String): Boolean {
+                  if (lastSpokenText.isEmpty()) return false
+                  if (System.currentTimeMillis() - lastSpokenTime > 5000L) return false
+                  val lower = text.lowercase(Locale.getDefault()).trim()
+                  return lower == lastSpokenText || lastSpokenText.contains(lower) && lower.length > 3
               }
 
               private fun isInCallNow(): Boolean {
@@ -2406,15 +2411,18 @@ jobs:
               }
 
               private fun recreateRecognizer() {
+                  if (isRecreating) return
+                  isRecreating = true
+                  isListening = false
+                  try { speechRecognizer.cancel() } catch (_: Exception) {}
                   try { speechRecognizer.destroy() } catch (_: Exception) {}
-                  speechRecognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                      SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-                  ) {
-                      SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                  } else {
-                      SpeechRecognizer.createSpeechRecognizer(this)
-                  }
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                   attachListener()
+                  mainHandler.postDelayed(Runnable {
+                      isRecreating = false
+                      errorCount = 0
+                      if (isRunning && !isInCallNow() && !isSpeaking) startListening()
+                  }, 450L)
               }
 
               private fun attachListener() {
@@ -2426,38 +2434,61 @@ jobs:
                       override fun onEndOfSpeech() {}
                       override fun onError(error: Int) {
                           isListening = false
+                          errorCount++
                           if (error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
                               error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) {
                               useEnglishFallback = true
                           }
-                          if (error == SpeechRecognizer.ERROR_CLIENT ||
+                          val needRecreate = error == SpeechRecognizer.ERROR_CLIENT ||
                               error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                              error == SpeechRecognizer.ERROR_AUDIO) {
-                              mainHandler.postDelayed(Runnable { recreateRecognizer() }, 300)
+                              error == SpeechRecognizer.ERROR_AUDIO ||
+                              errorCount >= 3
+                          if (needRecreate) {
+                              recreateRecognizer()
+                              return
+                          }
+                          if (error != SpeechRecognizer.ERROR_NO_MATCH &&
+                              error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                              toggleEnglish = !toggleEnglish
                           }
                           if (isRunning && !isInCallNow() && !isSpeaking) {
-                              mainHandler.postDelayed(Runnable { startListening() }, 250)
+                              mainHandler.postDelayed(Runnable { startListening() }, 550L)
                           }
                       }
                       override fun onResults(results: Bundle?) {
                           isListening = false
+                          errorCount = 0
                           val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                               ?.firstOrNull() ?: ""
-                          if (text.isNotEmpty()) {
+                          if (text.isNotEmpty() && !isSelfEcho(text)) {
                               val lower = text.lowercase(Locale.getDefault()).trim()
-                              val wake = lower.contains("সেরু") || lower.contains("seru") ||
-                                  lower.contains("শেরু") || lower.contains("seeru") ||
-                                  lower.contains("সেল") || lower.contains("sale")
-                              if (wake && lower.length <= 14) {
-                                  mainHandler.post(Runnable {
-                                      val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
-                                      wakeIntent.addFlags(
-                                          Intent.FLAG_ACTIVITY_NEW_TASK or
-                                              Intent.FLAG_ACTIVITY_NO_HISTORY or
-                                              Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
-                                      )
-                                      startActivity(wakeIntent)
-                                  })
+                              val wakeRegex = Regex("(সেরু|শেরু|seru|seeru|সেল|sale)")
+                              if (wakeRegex.containsMatchIn(lower)) {
+                                  val residual = lower.replace(wakeRegex, " ")
+                                      .replace(Regex("[।,.!?\\s]+"), " ").trim()
+                                  if (residual.length <= 2) {
+                                      mainHandler.post(Runnable {
+                                          val wakeIntent = Intent(applicationContext, WakeUpActivity::class.java)
+                                          wakeIntent.addFlags(
+                                              Intent.FLAG_ACTIVITY_NEW_TASK or
+                                                  Intent.FLAG_ACTIVITY_NO_HISTORY or
+                                                  Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                                          )
+                                          startActivity(wakeIntent)
+                                      })
+                                  } else {
+                                      Thread(Runnable {
+                                          val res = handler.execute(residual)
+                                          mainHandler.post(Runnable {
+                                              if (res.speak && res.text.isNotEmpty()) {
+                                                  speakText(res.text, "bg_cmd")
+                                              }
+                                              if (res.showOverlay && res.text.isNotEmpty()) {
+                                                  OverlayHelper.showAnswer(applicationContext, res.text)
+                                              }
+                                          })
+                                      }).start()
+                                  }
                               } else {
                                   Thread(Runnable {
                                       val res = handler.execute(text)
@@ -2473,8 +2504,9 @@ jobs:
                               }
                           }
                           renewWakeLock()
+                          toggleEnglish = !toggleEnglish
                           if (isRunning && !isInCallNow() && !isSpeaking) {
-                              mainHandler.postDelayed(Runnable { startListening() }, 250)
+                              mainHandler.postDelayed(Runnable { startListening() }, 450L)
                           }
                       }
                       override fun onPartialResults(partialResults: Bundle?) {}
@@ -2488,12 +2520,13 @@ jobs:
                           if (isInCallNow()) {
                               try { speechRecognizer.stopListening() } catch (_: Exception) {}
                               isListening = false
-                          } else if (!isSpeaking) {
+                          } else if (!isSpeaking && !isRecreating) {
                               val now = System.currentTimeMillis()
-                              if (isListening && now - lastListenStart > 12000L) {
+                              if (isListening && now - lastListenStart > 15000L) {
                                   isListening = false
                                   try { speechRecognizer.cancel() } catch (_: Exception) {}
-                                  mainHandler.postDelayed(Runnable { startListening() }, 200)
+                                  if (errorCount >= 2) recreateRecognizer()
+                                  else mainHandler.postDelayed(Runnable { startListening() }, 400L)
                               } else if (!isListening) {
                                   startListening()
                               }
@@ -2507,7 +2540,7 @@ jobs:
               override fun onCreate() {
                   super.onCreate()
                   isRunning = true
-                  wantRunning = true
+                  setWantRunning(this, true)
                   handler = CommandHandler(this)
                   renewWakeLock()
 
@@ -2528,14 +2561,14 @@ jobs:
                                   isSpeaking = false
                                   mainHandler.postDelayed(Runnable {
                                       if (isRunning && !isInCallNow()) startListening()
-                                  }, 250)
+                                  }, 350L)
                               }
                               @Deprecated("Deprecated in Java")
                               override fun onError(utteranceId: String?) {
                                   isSpeaking = false
                                   mainHandler.postDelayed(Runnable {
                                       if (isRunning && !isInCallNow()) startListening()
-                                  }, 250)
+                                  }, 350L)
                               }
                           })
                       } else {
@@ -2559,23 +2592,17 @@ jobs:
                       telephonyManager?.listen(phoneStateListener, PhoneStateListener.LISTEN_CALL_STATE)
                   } catch (_: Exception) {}
 
-                  speechRecognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                      SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-                  ) {
-                      SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                  } else {
-                      SpeechRecognizer.createSpeechRecognizer(this)
-                  }
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                   attachListener()
                   startListening()
                   mainHandler.postDelayed(watchdog, 3000L)
               }
 
               private fun startListening() {
-                  if (isListening || !isRunning || isInCallNow() || isSpeaking) return
+                  if (isListening || !isRunning || isInCallNow() || isSpeaking || isRecreating) return
                   isListening = true
                   lastListenStart = System.currentTimeMillis()
-                  val lang = if (useEnglishFallback) "en-US" else "bn-BD"
+                  val lang = if (useEnglishFallback) "en-US" else if (toggleEnglish) "en-US" else "bn-BD"
                   val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                   intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
@@ -2587,7 +2614,7 @@ jobs:
                       speechRecognizer.startListening(intent)
                   } catch (e: Exception) {
                       isListening = false
-                      mainHandler.postDelayed(Runnable { startListening() }, 400)
+                      mainHandler.postDelayed(Runnable { startListening() }, 500L)
                   }
               }
 
@@ -2635,7 +2662,7 @@ jobs:
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   if (intent?.action == "STOP_SERVICE") {
-                      wantRunning = false
+                      setWantRunning(this, false)
                       stopSelf()
                       return START_NOT_STICKY
                   }
@@ -2735,21 +2762,22 @@ jobs:
                   requestPermissions()
                   updateBgButton(btnBgService)
 
-                  speechRecognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                      SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
-                  ) {
-                      SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
-                  } else {
-                      SpeechRecognizer.createSpeechRecognizer(this)
-                  }
-
+                  speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
                   speechRecognizer.setRecognitionListener(object : RecognitionListener {
                       override fun onReadyForSpeech(params: Bundle?) { tvStatus.text = "🎤 শুনছি..." }
                       override fun onBeginningOfSpeech() {}
                       override fun onRmsChanged(rmsdB: Float) {}
                       override fun onBufferReceived(buffer: ByteArray?) {}
                       override fun onEndOfSpeech() { tvStatus.text = "প্রসেস হচ্ছে..." }
-                      override fun onError(error: Int) { isListening = false; tvStatus.text = "ত্রুটি ($error)" }
+                      override fun onError(error: Int) {
+                          isListening = false
+                          tvStatus.text = "ত্রুটি ($error)"
+                          if (error == SpeechRecognizer.ERROR_CLIENT ||
+                              error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                              try { speechRecognizer.destroy() } catch (_: Exception) {}
+                              speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@MainActivity)
+                          }
+                      }
                       override fun onResults(results: Bundle?) {
                           isListening = false
                           val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -2763,11 +2791,11 @@ jobs:
 
                   btnBgService.setOnClickListener {
                       if (VoiceService.isRunning) {
-                          VoiceService.wantRunning = false
+                          VoiceService.setWantRunning(this, false)
                           stopService(Intent(this, VoiceService::class.java))
                           tvStatus.text = "Voice Access বন্ধ"
                       } else {
-                          VoiceService.wantRunning = true
+                          VoiceService.setWantRunning(this, true)
                           val intent = Intent(this, VoiceService::class.java)
                           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
                           tvStatus.text = "সেরু Voice Access চালু হচ্ছে..."
