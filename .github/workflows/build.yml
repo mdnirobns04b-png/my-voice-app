@@ -87,8 +87,8 @@ jobs:
                   applicationId "com.myvoice.assistant"
                   minSdk 26
                   targetSdk 34
-                  versionCode 20
-                  versionName "11.0"
+                  versionCode 21
+                  versionName "11.1"
               }
               buildTypes {
                   release {
@@ -109,6 +109,7 @@ jobs:
               implementation 'androidx.core:core-ktx:1.12.0'
               implementation 'net.java.dev.jna:jna:5.13.0@aar'
               implementation 'com.alphacephei:vosk-android:0.3.47'
+              // ✅ শুধু একটি Sherpa-ONNX ডিপেন্ডেন্সি (ডুপ্লিকেট বাদ)
               implementation 'com.github.k2-fsa:sherpa-onnx:v1.13.5'
           }
           EOF
@@ -243,7 +244,7 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <string name="app_name">MyVoice</string>
-              <string name="accessibility_desc">সেরু Voice Access 11.0: বাংলা ও ইংরেজি ডুয়াল মডেল, নাম্বার ক্লিক, স্ক্রল, টাইপ</string>
+              <string name="accessibility_desc">সেরু Voice Access 11.1: বাংলা ও ইংরেজি ডুয়াল মডেল, নাম্বার ক্লিক, স্ক্রল, টাইপ</string>
           </resources>
           EOF
 
@@ -304,7 +305,7 @@ jobs:
                       android:layout_width="match_parent"
                       android:layout_height="wrap_content"
                       android:gravity="center"
-                      android:text="🎤 সেরু Voice Access ১১.০"
+                      android:text="🎤 সেরু Voice Access ১১.১"
                       android:textSize="17sp"
                       android:layout_marginBottom="12dp" />
 
@@ -582,8 +583,6 @@ jobs:
           package com.myvoice.assistant
 
           import android.content.Context
-          import android.os.Handler
-          import android.os.Looper
           import java.io.File
           import java.io.FileOutputStream
           import java.net.HttpURLConnection
@@ -1325,7 +1324,7 @@ jobs:
                       val conn = searchUrl.openConnection() as HttpURLConnection
                       conn.connectTimeout = 4000
                       conn.readTimeout = 4000
-                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/11.0")
+                      conn.setRequestProperty("User-Agent", "MyVoiceAssistant/11.1")
                       val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                       val json = JSONObject(body)
                       val searchArr = json.optJSONObject("query")?.optJSONArray("search")
@@ -1338,7 +1337,7 @@ jobs:
                       val conn2 = sumUrl.openConnection() as HttpURLConnection
                       conn2.connectTimeout = 4000
                       conn2.readTimeout = 4000
-                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/11.0")
+                      conn2.setRequestProperty("User-Agent", "MyVoiceAssistant/11.1")
                       val body2 = BufferedReader(InputStreamReader(conn2.inputStream)).use { it.readText() }
                       val json2 = JSONObject(body2)
                       val extract = json2.optString("extract")
@@ -2655,7 +2654,7 @@ jobs:
                   }
 
                   createNotificationChannel()
-                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ১১.০ ডুয়াল মডেল শুনছে..."))
+                  startForegroundWithType(buildNotification("🎤 সেরু Voice Access ১১.১ ডুয়াল মডেল শুনছে..."))
 
                   val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                   if (Build.VERSION.SDK_INT >= 33) {
@@ -2812,7 +2811,7 @@ jobs:
                       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                   )
                   return NotificationCompat.Builder(this, CHANNEL_ID)
-                      .setContentTitle("সেরু Voice Access ১১.০ চালু")
+                      .setContentTitle("সেরু Voice Access ১১.১ চালু")
                       .setContentText(text)
                       .setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentIntent(openPending)
